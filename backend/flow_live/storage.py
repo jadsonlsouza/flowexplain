@@ -106,14 +106,18 @@ class ExerciseStore:
         return self.get_exercise(exercise_id)
 
     def approve_exercise(self, exercise_id):
-        now = utc_now()
         with self.connect() as conn:
-            result = conn.execute(
-                "update exercises set status = 'approved', approved_at = ?, updated_at = ? where id = ?",
-                (now, now, exercise_id),
-            )
-            if result.rowcount == 0:
+            current = conn.execute("select status from exercises where id = ?", (exercise_id,)).fetchone()
+            if current is None:
                 raise KeyError("Exercise not found.")
+            if current["status"] != "approved":
+                now = utc_now()
+                result = conn.execute(
+                    "update exercises set status = 'approved', approved_at = ?, updated_at = ? where id = ?",
+                    (now, now, exercise_id),
+                )
+                if result.rowcount == 0:
+                    raise KeyError("Exercise not found.")
         return self.get_exercise(exercise_id)
 
     def get_exercise(self, exercise_id):

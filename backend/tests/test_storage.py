@@ -1,3 +1,6 @@
+import pytest
+
+from flow_live import storage
 from flow_live.storage import ExerciseStore
 
 
@@ -67,3 +70,45 @@ def test_update_draft_replaces_blocks_and_examples(tmp_path):
     assert saved["title"] == "Somar números pares"
     assert len(saved["blocks"]) == 1
     assert saved["examples"] == []
+
+
+def test_approve_exercise_is_idempotent_for_approved_exercise(tmp_path, monkeypatch):
+    timestamps = iter(
+        [
+            "2026-07-03T12:00:00+00:00",
+            "2026-07-03T12:01:00+00:00",
+            "2026-07-03T12:02:00+00:00",
+        ]
+    )
+    monkeypatch.setattr(storage, "utc_now", lambda: next(timestamps))
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = store.create_draft(sample_payload())
+    first_approval = store.approve_exercise(exercise_id)
+
+    second_approval = store.approve_exercise(exercise_id)
+
+    assert second_approval["approved_at"] == first_approval["approved_at"]
+    assert second_approval["updated_at"] == first_approval["updated_at"]
+
+
+def test_update_draft_raises_for_missing_exercise(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+
+    with pytest.raises(KeyError, match="Exercise not found."):
+        store.update_draft("missing", sample_payload())
+
+
+def test_approve_exercise_raises_for_missing_exercise(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+
+    with pytest.raises(KeyError, match="Exercise not found."):
+        store.approve_exercise("missing")
+
+
+def test_update_draft_raises_for_approved_exercise(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = store.create_draft(sample_payload())
+    store.approve_exercise(exercise_id)
+
+    with pytest.raises(ValueError, match="Only draft exercises can be edited."):
+        store.update_draft(exercise_id, sample_payload())
