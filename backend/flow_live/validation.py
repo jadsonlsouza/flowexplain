@@ -5,17 +5,16 @@ class GeneratedPayloadError(ValueError):
     pass
 
 
-NODE_PATTERN = re.compile(r"^([A-Za-z][\w-]*)\s*(?:\(\[|\[/|\[|\{|\()", re.MULTILINE)
+NODE_PATTERN = re.compile(r"(?:^|(?<=[\s>-]))([A-Za-z][\w-]*)\s*(?:\(\[|\[/|\[|\{|\()", re.MULTILINE)
 
 
 def extract_mermaid_node_ids(mermaid):
     node_ids = set()
     for line in str(mermaid or "").splitlines():
         stripped = line.strip()
-        if not stripped or "-->" in stripped or stripped.lower().startswith(("flowchart", "graph")):
+        if not stripped or stripped.lower().startswith(("flowchart", "graph")):
             continue
-        match = NODE_PATTERN.match(stripped)
-        if match:
+        for match in NODE_PATTERN.finditer(stripped):
             node_ids.add(match.group(1))
     return node_ids
 
@@ -61,8 +60,12 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
             }
         )
 
+    raw_examples = data.get("examples", [])
+    if not isinstance(raw_examples, list):
+        raise GeneratedPayloadError("examples must be a list.")
+
     examples = []
-    for index, example in enumerate(data.get("examples") or []):
+    for index, example in enumerate(raw_examples):
         if not isinstance(example, dict):
             raise GeneratedPayloadError(f"example {index + 1} must be an object.")
         examples.append(
@@ -75,14 +78,22 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
         )
 
     return {
-        "title": str(data.get("title") or "Exercício sem título").strip(),
-        "subject": str(data.get("subject") or "Sem assunto").strip(),
-        "prompt": str(data.get("prompt") or fallback_prompt).strip(),
-        "referenceCode": str(data.get("referenceCode") or data.get("reference_code") or fallback_code).strip(),
+        "title": clean_first_present(data.get("title"), "Exercício sem título"),
+        "subject": clean_first_present(data.get("subject"), "Sem assunto"),
+        "prompt": clean_first_present(data.get("prompt"), fallback_prompt),
+        "referenceCode": clean_first_present(data.get("referenceCode"), data.get("reference_code"), fallback_code),
         "mermaid": mermaid,
         "blocks": normalized_blocks,
         "examples": examples,
     }
+
+
+def clean_first_present(*values):
+    for value in values:
+        cleaned = str(value or "").strip()
+        if cleaned:
+            return cleaned
+    return ""
 
 
 def clean_required(value, label):

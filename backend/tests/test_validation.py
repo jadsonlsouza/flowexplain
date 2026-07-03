@@ -34,6 +34,12 @@ def test_extract_mermaid_node_ids_for_common_shapes():
     assert extract_mermaid_node_ids(mermaid) == {"A", "B", "C", "D"}
 
 
+def test_extract_mermaid_node_ids_from_inline_edge_declarations():
+    mermaid = 'flowchart TD\nA(["Início"]) --> B[/"Ler número"/]\nB --> C["Calcular"]'
+
+    assert extract_mermaid_node_ids(mermaid) == {"A", "B", "C"}
+
+
 def test_normalize_generated_payload_keeps_valid_payload():
     normalized = normalize_generated_payload(valid_payload(), fallback_prompt="Prompt original", fallback_code="print(1)")
 
@@ -55,4 +61,36 @@ def test_normalize_rejects_duplicate_block_ids():
     payload["blocks"].append(dict(payload["blocks"][0]))
 
     with pytest.raises(GeneratedPayloadError, match="duplicate"):
+        normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+
+def test_normalize_uses_fallbacks_for_whitespace_only_top_level_fields():
+    payload = valid_payload()
+    payload["title"] = "   "
+    payload["subject"] = "\n\t"
+    payload["prompt"] = "   "
+    payload["referenceCode"] = "\n  "
+
+    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+    assert normalized["title"] == "Exercício sem título"
+    assert normalized["subject"] == "Sem assunto"
+    assert normalized["prompt"] == "Prompt original"
+    assert normalized["referenceCode"] == "print(1)"
+
+
+def test_normalize_accepts_expected_stdout_camel_case_alias():
+    payload = valid_payload()
+    payload["examples"] = [{"label": "Exemplo", "stdin": "5\n", "expectedStdout": "10\n"}]
+
+    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+    assert normalized["examples"][0]["expected_stdout"] == "10\n"
+
+
+def test_normalize_rejects_non_list_examples_when_present():
+    payload = valid_payload()
+    payload["examples"] = {"label": "Exemplo"}
+
+    with pytest.raises(GeneratedPayloadError, match="examples"):
         normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
