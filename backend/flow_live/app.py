@@ -1,7 +1,11 @@
 import os
 from pathlib import Path
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
+
+from .ai import MissingAIConfiguration, OpenAIAssistantService
+from .storage import ExerciseStore
+from .validation import GeneratedPayloadError, normalize_generated_payload
 
 try:
     from dotenv import load_dotenv
@@ -12,6 +16,14 @@ try:
     from flask_cors import CORS
 except ImportError:  # pragma: no cover
     CORS = None
+
+
+def clean(value):
+    return str(value or "").strip()
+
+
+def require_fields(payload, fields):
+    return [field for field in fields if not clean(payload.get(field))]
 
 
 def create_app(test_config=None):
@@ -32,9 +44,90 @@ def create_app(test_config=None):
     if test_config:
         app.config.update(test_config)
 
+    store = ExerciseStore(app.config["DATABASE_PATH"])
+    generator = app.config["GENERATOR"] or OpenAIAssistantService()
+    assistant = app.config["ASSISTANT"] or generator
+    app.extensions["exercise_store"] = store
+    app.extensions["exercise_generator"] = generator
+    app.extensions["exercise_assistant"] = assistant
+
     @app.get("/health")
     def health():
         return jsonify({"status": "ok"})
+
+    @app.post("/api/exercises/drafts")
+    def create_draft_exercise():
+        payload = request.get_json(silent=True) or {}
+        errors = require_fields(payload, ["prompt", "referenceCode"])
+        if errors:
+            return jsonify({"error": ", ".join(errors)}), 400
+        try:
+            generated = generator.generate_exercise(
+                clean(payload.get("prompt")),
+                clean(payload.get("referenceCode")),
+                clean(payload.get("subject")) or "Sem assunto",
+                payload.get("examples") or [],
+            )
+            normalized = normalize_generated_payload(
+                generated,
+                fallback_prompt=clean(payload.get("prompt")),
+                fallback_code=clean(payload.get("referenceCode")),
+            )
+            exercise_id = store.create_draft(normalized)
+        except MissingAIConfiguration as exc:
+            return jsonify({"error": str(exc)}), 503
+        except GeneratedPayloadError as exc:
+            return jsonify({"error": str(exc)}), 422
+        return jsonify({"exercise": store.get_exercise(exercise_id)}), 201
+
+    @app.put("/api/exercises/<exercise_id>")
+    def update_draft_exercise(exercise_id):
+        payload = request.get_json(silent=True) or {}
+        try:
+            normalized = normalize_generated_payload(
+                payload,
+                fallback_prompt=clean(payload.get("prompt")),
+                fallback_code=clean(payload.get("referenceCode")),
+            )
+            exercise = store.update_draft(exercise_id, normalized)
+        except KeyError:
+            return jsonify({"error": "Exercise not found."}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 409
+        except GeneratedPayloadError as exc:
+            return jsonify({"error": str(exc)}), 422
+        return jsonify({"exercise": exercise})
+
+    @app.post("/api/exercises/<exercise_id>/approve")
+    def approve_exercise(exercise_id):
+        exercise = store.get_exercise(exercise_id)
+        if exercise is None:
+            return jsonify({"error": "Exercise not found."}), 404
+        try:
+            normalize_generated_payload(
+                exercise["generationPayload"],
+                fallback_prompt=exercise["prompt"],
+                fallback_code=exercise["referenceCode"],
+            )
+            approved = store.approve_exercise(exercise_id)
+        except GeneratedPayloadError as exc:
+            return jsonify({"error": str(exc)}), 422
+        return jsonify({"exercise": approved})
+
+    @app.get("/api/subjects")
+    def list_subjects():
+        return jsonify({"subjects": store.list_subjects()})
+
+    @app.get("/api/subjects/<subject_id>/exercises")
+    def list_subject_exercises(subject_id):
+        return jsonify({"exercises": store.list_approved_exercises(subject_id)})
+
+    @app.get("/api/exercises/<exercise_id>")
+    def get_exercise(exercise_id):
+        exercise = store.get_exercise(exercise_id)
+        if exercise is None:
+            return jsonify({"error": "Exercise not found."}), 404
+        return jsonify({"exercise": exercise})
 
     return app
 
