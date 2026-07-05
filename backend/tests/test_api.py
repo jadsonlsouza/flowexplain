@@ -147,6 +147,29 @@ def test_update_draft_requires_complete_payload_without_erasing_existing_values(
     assert fetched["referenceCode"] == "n = input()"
 
 
+def test_update_draft_invalid_generated_payload_returns_422(client):
+    created = client.post(
+        "/api/exercises/drafts",
+        json={
+            "subject": "Entrada",
+            "prompt": "Leia um número.",
+            "referenceCode": "n = input()",
+            "examples": [],
+        },
+    ).get_json()["exercise"]
+
+    response = client.put(
+        f"/api/exercises/{created['id']}",
+        json={
+            **created["generationPayload"],
+            "mermaid": "not a flowchart",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "mermaid" in response.get_json()["error"]
+
+
 def test_create_draft_requires_prompt_and_reference_code(client):
     response = client.post("/api/exercises/drafts", json={"subject": "Entrada"})
 

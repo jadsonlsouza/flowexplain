@@ -98,10 +98,10 @@ def create_app(test_config=None):
             exercise = store.update_draft(exercise_id, normalized)
         except KeyError:
             return jsonify({"error": "Exercise not found."}), 404
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 409
         except GeneratedPayloadError as exc:
             return jsonify({"error": str(exc)}), 422
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 409
         return jsonify({"exercise": exercise})
 
     @app.post("/api/exercises/<exercise_id>/approve")
