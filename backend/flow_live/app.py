@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -76,6 +77,8 @@ def create_app(test_config=None):
             exercise_id = store.create_draft(normalized)
         except MissingAIConfiguration as exc:
             return jsonify({"error": str(exc)}), 503
+        except json.JSONDecodeError:
+            return jsonify({"error": "AI response was not valid JSON."}), 422
         except GeneratedPayloadError as exc:
             return jsonify({"error": str(exc)}), 422
         return jsonify({"exercise": store.get_exercise(exercise_id)}), 201
@@ -83,6 +86,9 @@ def create_app(test_config=None):
     @app.put("/api/exercises/<exercise_id>")
     def update_draft_exercise(exercise_id):
         payload = request.get_json(silent=True) or {}
+        errors = require_fields(payload, ["prompt", "referenceCode"])
+        if errors:
+            return jsonify({"error": ", ".join(errors)}), 400
         try:
             normalized = normalize_generated_payload(
                 payload,
@@ -132,8 +138,6 @@ def create_app(test_config=None):
     return app
 
 
-app = create_app()
-
-
 if __name__ == "__main__":
+    app = create_app()
     app.run(port=4000, host="0.0.0.0", debug=True)

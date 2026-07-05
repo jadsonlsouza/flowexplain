@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from flow_live.app import create_app
@@ -25,6 +27,11 @@ class FakeGenerator:
         }
 
 
+class InvalidJsonGenerator:
+    def generate_exercise(self, prompt, reference_code, subject, examples):
+        raise json.JSONDecodeError("Expecting value", "not-json", 0)
+
+
 @pytest.fixture()
 def client(tmp_path):
     app = create_app(
@@ -36,6 +43,27 @@ def client(tmp_path):
         }
     )
     return app.test_client()
+
+
+def test_create_app_uses_configured_database_path(monkeypatch, tmp_path):
+    paths = []
+
+    class FakeStore:
+        def __init__(self, database_path):
+            paths.append(database_path)
+
+    monkeypatch.setattr("flow_live.app.ExerciseStore", FakeStore)
+
+    create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "configured.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": None,
+        }
+    )
+
+    assert paths == [str(tmp_path / "configured.sqlite")]
 
 
 def test_create_draft_approve_and_fetch_for_practice(client):
@@ -91,9 +119,111 @@ def test_update_draft_before_approval(client):
     assert response.get_json()["exercise"]["title"] == "Leitura simples"
 
 
+def test_update_draft_requires_complete_payload_without_erasing_existing_values(client):
+    created = client.post(
+        "/api/exercises/drafts",
+        json={
+            "subject": "Entrada",
+            "prompt": "Leia um número.",
+            "referenceCode": "n = input()",
+            "examples": [],
+        },
+    ).get_json()["exercise"]
+    incomplete_payload = {
+        key: value
+        for key, value in created["generationPayload"].items()
+        if key not in {"prompt", "referenceCode"}
+    }
+
+    response = client.put(f"/api/exercises/{created['id']}", json=incomplete_payload)
+
+    assert response.status_code == 400
+    error = response.get_json()["error"]
+    assert "prompt" in error
+    assert "referenceCode" in error
+
+    fetched = client.get(f"/api/exercises/{created['id']}").get_json()["exercise"]
+    assert fetched["prompt"] == "Leia um número."
+    assert fetched["referenceCode"] == "n = input()"
+
+
 def test_create_draft_requires_prompt_and_reference_code(client):
     response = client.post("/api/exercises/drafts", json={"subject": "Entrada"})
 
     assert response.status_code == 400
     assert "prompt" in response.get_json()["error"]
     assert "referenceCode" in response.get_json()["error"]
+
+
+def test_create_draft_handles_invalid_ai_json(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": InvalidJsonGenerator(),
+            "ASSISTANT": None,
+        }
+    )
+    client = app.test_client()
+
+    response = client.post(
+        "/api/exercises/drafts",
+        json={
+            "subject": "Entrada",
+            "prompt": "Leia um número.",
+            "referenceCode": "n = input()",
+            "examples": [],
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.is_json
+    assert "error" in response.get_json()
+
+
+def test_missing_exercise_get_returns_404(client):
+    response = client.get("/api/exercises/missing")
+
+    assert response.status_code == 404
+
+
+def test_update_approved_draft_returns_409(client):
+    created = client.post(
+        "/api/exercises/drafts",
+        json={
+            "subject": "Entrada",
+            "prompt": "Leia um número.",
+            "referenceCode": "n = input()",
+            "examples": [],
+        },
+    ).get_json()["exercise"]
+    client.post(f"/api/exercises/{created['id']}/approve")
+
+    response = client.put(f"/api/exercises/{created['id']}", json=created["generationPayload"])
+
+    assert response.status_code == 409
+
+
+def test_create_draft_missing_ai_config_returns_503(monkeypatch, tmp_path):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": None,
+            "ASSISTANT": None,
+        }
+    )
+    client = app.test_client()
+
+    response = client.post(
+        "/api/exercises/drafts",
+        json={
+            "subject": "Entrada",
+            "prompt": "Leia um número.",
+            "referenceCode": "n = input()",
+            "examples": [],
+        },
+    )
+
+    assert response.status_code == 503
