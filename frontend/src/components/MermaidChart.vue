@@ -27,13 +27,48 @@ let renderCount = 0;
 mermaid.initialize({
   startOnLoad: false,
   theme: 'neutral',
-  securityLevel: 'loose',
+  securityLevel: 'strict',
   flowchart: {
-    htmlLabels: true,
+    htmlLabels: false,
     curve: 'basis',
     useMaxWidth: true,
   },
 });
+
+function normalizeUrlValue(value) {
+  return value.replace(/[\u0000-\u001F\u007F\s]+/g, '').toLowerCase();
+}
+
+function sanitizeSvg(svg) {
+  const template = document.createElement('template');
+  template.innerHTML = svg;
+
+  template.content.querySelectorAll('*').forEach((element) => {
+    if (['script', 'foreignobject'].includes(element.localName.toLowerCase())) {
+      element.remove();
+      return;
+    }
+
+    Array.from(element.attributes).forEach((attribute) => {
+      const attributeName = attribute.name.toLowerCase();
+      const attributeValue = attribute.value;
+
+      if (attributeName.startsWith('on')) {
+        element.removeAttribute(attribute.name);
+        return;
+      }
+
+      if (
+        ['href', 'xlink:href', 'src'].includes(attributeName) &&
+        normalizeUrlValue(attributeValue).startsWith('javascript:')
+      ) {
+        element.removeAttribute(attribute.name);
+      }
+    });
+  });
+
+  return template.innerHTML;
+}
 
 function cleanMermaidCode(code) {
   return code
@@ -114,7 +149,7 @@ async function renderChart() {
     }
 
     removeNodeListeners();
-    svgContent.value = rendered.svg;
+    svgContent.value = sanitizeSvg(rendered.svg);
     await nextTick();
     bindNodeInteractions();
   } catch (err) {
