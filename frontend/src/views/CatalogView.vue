@@ -16,6 +16,7 @@ const selectedSubject = ref(null);
 const loadingSubjects = ref(false);
 const loadingExercises = ref(false);
 const error = ref('');
+let exerciseRequestToken = 0;
 
 async function loadSubjects() {
   loadingSubjects.value = true;
@@ -31,17 +32,28 @@ async function loadSubjects() {
 }
 
 async function selectSubject(subject) {
+  const requestToken = exerciseRequestToken + 1;
+  exerciseRequestToken = requestToken;
   selectedSubject.value = subject;
   loadingExercises.value = true;
   exercises.value = [];
   error.value = '';
 
   try {
-    exercises.value = await props.api.listExercises(subject.id);
+    const loadedExercises = await props.api.listExercises(subject.id);
+    if (requestToken !== exerciseRequestToken || selectedSubject.value?.id !== subject.id) {
+      return;
+    }
+    exercises.value = loadedExercises;
   } catch (err) {
+    if (requestToken !== exerciseRequestToken || selectedSubject.value?.id !== subject.id) {
+      return;
+    }
     error.value = err.message || 'Nao foi possivel carregar os exercicios.';
   } finally {
-    loadingExercises.value = false;
+    if (requestToken === exerciseRequestToken && selectedSubject.value?.id === subject.id) {
+      loadingExercises.value = false;
+    }
   }
 }
 

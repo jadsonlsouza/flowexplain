@@ -17,6 +17,8 @@ const emit = defineEmits(['approved']);
 const editable = reactive({
   title: '',
   subject: '',
+  prompt: '',
+  referenceCode: '',
   mermaid: '',
   blocks: [],
   examples: [],
@@ -28,6 +30,8 @@ function applyDraft(draft) {
   const payload = draft.generationPayload || {};
   editable.title = draft.title || payload.title || '';
   editable.subject = draft.subject?.name || payload.subject || '';
+  editable.prompt = draft.prompt || payload.prompt || '';
+  editable.referenceCode = draft.referenceCode || payload.referenceCode || '';
   editable.mermaid = draft.mermaid || payload.mermaid || '';
   editable.blocks = draft.blocks || payload.blocks || [];
   editable.examples = draft.examples || payload.examples || [];
@@ -35,12 +39,25 @@ function applyDraft(draft) {
 
 watch(() => props.draft, applyDraft, { immediate: true });
 
+function buildUpdatePayload() {
+  return {
+    ...(props.draft.generationPayload || {}),
+    title: editable.title,
+    subject: editable.subject,
+    prompt: editable.prompt,
+    referenceCode: editable.referenceCode,
+    mermaid: editable.mermaid,
+    blocks: editable.blocks,
+    examples: editable.examples,
+  };
+}
+
 async function saveDraft() {
   loading.value = true;
   error.value = '';
 
   try {
-    const saved = await props.api.updateDraft(props.draft.id, { ...editable });
+    const saved = await props.api.updateDraft(props.draft.id, buildUpdatePayload());
     applyDraft(saved || props.draft);
   } catch (err) {
     error.value = err.message || 'Nao foi possivel salvar o rascunho.';
@@ -80,6 +97,16 @@ async function approveDraft() {
       <label class="field">
         <span>Assunto</span>
         <input v-model="editable.subject" />
+      </label>
+
+      <label class="field">
+        <span>Enunciado</span>
+        <textarea v-model="editable.prompt" rows="5" />
+      </label>
+
+      <label class="field">
+        <span>Código de referência</span>
+        <textarea v-model="editable.referenceCode" rows="8" class="code-font" />
       </label>
 
       <label class="field">
