@@ -135,6 +135,38 @@ def create_app(test_config=None):
             return jsonify({"error": "Exercise not found."}), 404
         return jsonify({"exercise": exercise})
 
+    @app.post("/api/exercises/<exercise_id>/hint")
+    def create_hint(exercise_id):
+        exercise = store.get_exercise(exercise_id)
+        if exercise is None:
+            return jsonify({"error": "Exercise not found."}), 404
+        payload = request.get_json(silent=True) or {}
+        pending_ids = set(payload.get("pendingBlockIds") or [])
+        pending_blocks = [block for block in exercise["blocks"] if block["id"] in pending_ids]
+        if not pending_blocks:
+            pending_blocks = exercise["blocks"]
+        try:
+            hint = assistant.create_hint(exercise, clean(payload.get("studentCode")), pending_blocks)
+        except MissingAIConfiguration as exc:
+            return jsonify({"error": str(exc)}), 503
+        return jsonify({"hint": hint})
+
+    @app.post("/api/exercises/<exercise_id>/final-review")
+    def create_final_review(exercise_id):
+        exercise = store.get_exercise(exercise_id)
+        if exercise is None:
+            return jsonify({"error": "Exercise not found."}), 404
+        payload = request.get_json(silent=True) or {}
+        try:
+            feedback = assistant.create_final_review(
+                exercise,
+                clean(payload.get("studentCode")),
+                payload.get("runResult") or {},
+            )
+        except MissingAIConfiguration as exc:
+            return jsonify({"error": str(exc)}), 503
+        return jsonify({"feedback": feedback})
+
     return app
 
 

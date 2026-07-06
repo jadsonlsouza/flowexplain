@@ -32,6 +32,14 @@ class InvalidJsonGenerator:
         raise json.JSONDecodeError("Expecting value", "not-json", 0)
 
 
+class FakeAssistant(FakeGenerator):
+    def create_hint(self, exercise, student_code, pending_blocks):
+        return f"Dica para {pending_blocks[0]['label']}: pense na entrada."
+
+    def create_final_review(self, exercise, student_code, run_result):
+        return "Sua solução está no caminho certo, mas confira a saída esperada."
+
+
 @pytest.fixture()
 def client(tmp_path):
     app = create_app(
@@ -43,6 +51,33 @@ def client(tmp_path):
         }
     )
     return app.test_client()
+
+
+@pytest.fixture()
+def assistant_client(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": FakeAssistant(),
+        }
+    )
+    return app.test_client()
+
+
+def create_approved_exercise(client):
+    created = client.post(
+        "/api/exercises/drafts",
+        json={
+            "subject": "Entrada",
+            "prompt": "Leia um número e mostre o dobro.",
+            "referenceCode": "n = int(input())\nprint(n * 2)",
+            "examples": [],
+        },
+    ).get_json()["exercise"]
+    client.post(f"/api/exercises/{created['id']}/approve")
+    return created["id"]
 
 
 def test_create_app_uses_configured_database_path(monkeypatch, tmp_path):
@@ -250,3 +285,33 @@ def test_create_draft_missing_ai_config_returns_503(monkeypatch, tmp_path):
     )
 
     assert response.status_code == 503
+
+
+def test_hint_endpoint_returns_short_hint(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+
+    response = assistant_client.post(
+        f"/api/exercises/{exercise_id}/hint",
+        json={
+            "studentCode": "",
+            "pendingBlockIds": ["read"],
+        },
+    )
+
+    assert response.status_code == 200
+    assert "Dica para Ler número" in response.get_json()["hint"]
+
+
+def test_final_review_endpoint_returns_feedback(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+
+    response = assistant_client.post(
+        f"/api/exercises/{exercise_id}/final-review",
+        json={
+            "studentCode": "print(10)",
+            "runResult": {"stdout": "10\n", "stderr": "", "timedOut": False},
+        },
+    )
+
+    assert response.status_code == 200
+    assert "caminho certo" in response.get_json()["feedback"]
