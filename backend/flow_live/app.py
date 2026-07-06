@@ -4,9 +4,14 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request
 
-from .ai import MissingAIConfiguration, OpenAIAssistantService
-from .storage import ExerciseStore
-from .validation import GeneratedPayloadError, normalize_generated_payload
+try:
+    from .ai import MissingAIConfiguration, OpenAIAssistantService
+    from .storage import ExerciseStore
+    from .validation import GeneratedPayloadError, normalize_generated_payload
+except ImportError:  # pragma: no cover - supports `python backend/flow_live/app.py`
+    from flow_live.ai import MissingAIConfiguration, OpenAIAssistantService
+    from flow_live.storage import ExerciseStore
+    from flow_live.validation import GeneratedPayloadError, normalize_generated_payload
 
 try:
     from dotenv import load_dotenv
@@ -34,6 +39,16 @@ def create_app(test_config=None):
     app = Flask(__name__)
     if CORS is not None:
         CORS(app)
+
+    @app.after_request
+    def add_cors_headers(response):
+        if "Access-Control-Allow-Origin" not in response.headers:
+            response.headers["Access-Control-Allow-Origin"] = "*"
+        if "Access-Control-Allow-Headers" not in response.headers:
+            response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        if "Access-Control-Allow-Methods" not in response.headers:
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, OPTIONS"
+        return response
 
     default_db = Path(__file__).resolve().parent.parent / "data" / "fluxograma_live.sqlite"
     app.config.from_mapping(
