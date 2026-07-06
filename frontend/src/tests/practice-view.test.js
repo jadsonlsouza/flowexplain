@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import App from '../App.vue';
+import { createWorkerClient } from '../lib/pyodideWorkerClient.js';
 import CatalogView from '../views/CatalogView.vue';
 
 let mockApi;
@@ -155,5 +156,39 @@ describe('CatalogView', () => {
 
     expect(wrapper.text()).toContain('If simples');
     expect(wrapper.text()).not.toContain('For atrasado');
+  });
+});
+
+class FakeWorker {
+  constructor() {
+    this.listeners = {};
+  }
+
+  postMessage(message) {
+    queueMicrotask(() => {
+      this.listeners.message({
+        data: {
+          requestId: message.requestId,
+          ok: true,
+          result: { stdout: '10\n', stderr: '', timedOut: false },
+        },
+      });
+    });
+  }
+
+  addEventListener(name, callback) {
+    this.listeners[name] = callback;
+  }
+
+  terminate() {}
+}
+
+describe('pyodide worker client', () => {
+  it('resolves worker responses by request id', async () => {
+    const client = createWorkerClient(new FakeWorker());
+
+    const result = await client.runCode('print(10)', '');
+
+    expect(result.stdout).toBe('10\n');
   });
 });
