@@ -203,25 +203,27 @@ describe('pyodide worker client', () => {
 });
 
 describe('PracticeView', () => {
+  const exercise = {
+    id: 'e1',
+    title: 'Dobro',
+    prompt: 'Leia e dobre.',
+    mermaid: 'flowchart TD\nB[/"Ler número"/]',
+    blocks: [
+      {
+        id: 'read',
+        mermaidNodeId: 'B',
+        label: 'Ler número',
+        kind: 'input',
+        rubric: { acceptedEvidence: [{ type: 'call', name: 'input' }] },
+        hint: 'Leia o número.',
+      },
+    ],
+    examples: [{ label: 'Cinco', stdin: '5\n', expected_stdout: '10\n' }],
+  };
+
   it('shows progress and asks for hints with pending blocks', async () => {
     const api = {
-      getExercise: vi.fn(async () => ({
-        id: 'e1',
-        title: 'Dobro',
-        prompt: 'Leia e dobre.',
-        mermaid: 'flowchart TD\nB[/"Ler número"/]',
-        blocks: [
-          {
-            id: 'read',
-            mermaidNodeId: 'B',
-            label: 'Ler número',
-            kind: 'input',
-            rubric: { acceptedEvidence: [{ type: 'call', name: 'input' }] },
-            hint: 'Leia o número.',
-          },
-        ],
-        examples: [{ label: 'Cinco', stdin: '5\n', expected_stdout: '10\n' }],
-      })),
+      getExercise: vi.fn(async () => exercise),
       requestHint: vi.fn(async () => ({ hint: 'Comece lendo a entrada.' })),
       requestFinalReview: vi.fn(async () => ({ feedback: 'Boa solução.' })),
     };
@@ -246,5 +248,32 @@ describe('PracticeView', () => {
       pendingBlockIds: ['read'],
     });
     expect(wrapper.text()).toContain('Comece lendo a entrada.');
+  });
+
+  it('shows analyzer errors without clearing the pending blocks', async () => {
+    const api = {
+      getExercise: vi.fn(async () => exercise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      analyzeCode: vi.fn(async () => {
+        throw new Error('Falha no analisador Python.');
+      }),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue('print(10)');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Falha no analisador Python.');
+    expect(wrapper.text()).toContain('0 de 1 blocos');
   });
 });

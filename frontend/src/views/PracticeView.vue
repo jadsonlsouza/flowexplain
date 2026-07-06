@@ -55,13 +55,24 @@ watch(studentCode, async (code) => {
 
   const requestId = analyzeRequestId + 1;
   analyzeRequestId = requestId;
-  const features = await worker.analyzeCode(code);
+  let features;
 
-  if (requestId !== analyzeRequestId) {
+  try {
+    features = await worker.analyzeCode(code);
+  } catch (err) {
+    if (requestId !== analyzeRequestId) {
+      return;
+    }
+    validation.value = evaluateBlocks(exercise.value.blocks || [], {
+      syntaxOk: false,
+      error: err.message || 'Nao foi possivel analisar o codigo Python.',
+    });
     return;
   }
 
-  validation.value = evaluateBlocks(exercise.value.blocks || [], features);
+  if (requestId === analyzeRequestId) {
+    validation.value = evaluateBlocks(exercise.value.blocks || [], features);
+  }
 });
 
 function loadFirstExample() {

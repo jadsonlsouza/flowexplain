@@ -1,5 +1,6 @@
 export function createWorkerClient(worker = new Worker(new URL('../workers/pyodideWorker.js', import.meta.url))) {
   let nextRequestId = 1;
+  let pyodideReady = false;
   const pending = new Map();
 
   worker.addEventListener('message', (event) => {
@@ -39,15 +40,23 @@ export function createWorkerClient(worker = new Worker(new URL('../workers/pyodi
 
   return {
     analyzeCode(code) {
-      return request('analyze', { code }, 3000);
+      return request('analyze', { code }, pyodideReady ? 3000 : 30000).then((result) => {
+        pyodideReady = true;
+        return result;
+      });
     },
 
     runCode(code, stdin) {
-      return request('run', { code, stdin }, 6000).catch((err) => ({
-        stdout: '',
-        stderr: err.message,
-        timedOut: Boolean(err.timedOut),
-      }));
+      return request('run', { code, stdin }, pyodideReady ? 6000 : 30000)
+        .then((result) => {
+          pyodideReady = true;
+          return result;
+        })
+        .catch((err) => ({
+          stdout: '',
+          stderr: err.message,
+          timedOut: Boolean(err.timedOut),
+        }));
     },
 
     terminate() {
