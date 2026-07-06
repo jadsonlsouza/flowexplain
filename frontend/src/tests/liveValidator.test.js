@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateBlocks } from '../lib/liveValidator.js';
+import { evaluateBlocks, matchesRubric } from '../lib/liveValidator.js';
 
 describe('evaluateBlocks', () => {
   const blocks = [
@@ -7,7 +7,7 @@ describe('evaluateBlocks', () => {
       id: 'read',
       mermaidNodeId: 'B',
       rubric: {
-        acceptedEvidence: [{ type: 'call', value: 'input' }],
+        acceptedEvidence: [{ type: 'call', name: 'input' }],
       },
     },
     {
@@ -15,8 +15,8 @@ describe('evaluateBlocks', () => {
       mermaidNodeId: 'C',
       rubric: {
         acceptedEvidence: [
-          { type: 'ast_node', value: 'For' },
-          { type: 'ast_node', value: 'While' },
+          { type: 'ast_node', node: 'For' },
+          { type: 'ast_node', node: 'While' },
         ],
       },
     },
@@ -24,7 +24,7 @@ describe('evaluateBlocks', () => {
       id: 'output',
       mermaidNodeId: 'D',
       rubric: {
-        acceptedEvidence: [{ type: 'call', value: 'print' }],
+        acceptedEvidence: [{ type: 'call', name: 'print' }],
       },
     },
   ];
@@ -57,5 +57,35 @@ describe('evaluateBlocks', () => {
       pendingBlockIds: ['read', 'loop', 'output'],
       error: 'invalid syntax',
     });
+  });
+});
+
+describe('matchesRubric', () => {
+  it('matches operator and comparison evidence by name', () => {
+    expect(matchesRubric({
+      acceptedEvidence: [{ type: 'operator', name: '+=' }],
+    }, {
+      operators: ['+='],
+    })).toBe(true);
+
+    expect(matchesRubric({
+      acceptedEvidence: [{ type: 'comparison', name: '<=' }],
+    }, {
+      comparisons: ['<='],
+    })).toBe(true);
+  });
+
+  it('matches assignment evidence when assignments count is greater than zero', () => {
+    expect(matchesRubric({
+      acceptedEvidence: [{ type: 'assignment' }],
+    }, {
+      assignments: 1,
+    })).toBe(true);
+
+    expect(matchesRubric({
+      acceptedEvidence: [{ type: 'assignment' }],
+    }, {
+      assignments: 0,
+    })).toBe(false);
   });
 });

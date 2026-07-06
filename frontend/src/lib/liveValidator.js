@@ -1,9 +1,8 @@
-const featureKeysByEvidenceType = {
-  call: 'calls',
-  ast_node: 'astNodes',
-  operator: 'operators',
-  comparison: 'comparisons',
-  assignment: 'assignments',
+const evidenceConfig = {
+  call: { featureKey: 'calls', itemKey: 'name' },
+  ast_node: { featureKey: 'astNodes', itemKey: 'node' },
+  operator: { featureKey: 'operators', itemKey: 'name' },
+  comparison: { featureKey: 'comparisons', itemKey: 'name' },
 };
 
 export function matchesRubric(rubric = {}, features = {}) {
@@ -14,12 +13,16 @@ export function matchesRubric(rubric = {}, features = {}) {
   }
 
   return evidence.some((item) => {
-    const featureKey = featureKeysByEvidenceType[item.type];
-    if (!featureKey) {
+    if (item.type === 'assignment') {
+      return (features.assignments || 0) > 0;
+    }
+
+    const config = evidenceConfig[item.type];
+    if (!config) {
       return false;
     }
 
-    return (features[featureKey] || []).includes(item.value);
+    return (features[config.featureKey] || []).includes(item[config.itemKey]);
   });
 }
 
