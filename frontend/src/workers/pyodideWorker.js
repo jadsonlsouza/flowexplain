@@ -35,7 +35,7 @@ self.addEventListener('message', async (event) => {
 
 async function analyze(pyodide, code) {
   pyodide.globals.set('student_code', code);
-  return JSON.parse(pyodide.runPython(`
+  pyodide.runPython(`
 import ast, json
 
 code = student_code
@@ -63,7 +63,7 @@ try:
         if isinstance(node, ast.Compare):
             comparisons.extend(type(op).__name__ for op in node.ops)
 
-    json.dumps({
+    analysis_json = json.dumps({
         "syntaxOk": True,
         "calls": sorted(set(calls)),
         "astNodes": sorted(set(ast_nodes)),
@@ -72,14 +72,15 @@ try:
         "assignments": assignments
     })
 except SyntaxError as exc:
-    json.dumps({"syntaxOk": False, "error": f"{exc.msg} na linha {exc.lineno}"})
-`));
+    analysis_json = json.dumps({"syntaxOk": False, "error": f"{exc.msg} na linha {exc.lineno}"})
+`);
+  return JSON.parse(pyodide.globals.get('analysis_json'));
 }
 
 async function run(pyodide, code, stdin) {
   pyodide.globals.set('student_code', code);
   pyodide.globals.set('student_stdin', stdin);
-  return JSON.parse(pyodide.runPython(`
+  pyodide.runPython(`
 import builtins, io, json, sys, traceback
 
 code = student_code
@@ -105,6 +106,7 @@ finally:
     sys.stdout = old_stdout
     builtins.input = old_input
 
-json.dumps({"stdout": stdout.getvalue(), "stderr": stderr, "timedOut": False})
-`));
+run_json = json.dumps({"stdout": stdout.getvalue(), "stderr": stderr, "timedOut": False})
+`);
+  return JSON.parse(pyodide.globals.get('run_json'));
 }
