@@ -5,8 +5,17 @@ const evidenceConfig = {
   comparison: { featureKey: 'comparisons', itemKey: 'name' },
 };
 
+const comparisonAliases = {
+  '<': 'Lt',
+  '<=': 'LtE',
+  '>': 'Gt',
+  '>=': 'GtE',
+  '==': 'Eq',
+  '!=': 'NotEq',
+};
+
 export function matchesRubric(rubric = {}, features = {}) {
-  const evidence = rubric.acceptedEvidence || [];
+  const evidence = Array.isArray(rubric?.acceptedEvidence) ? rubric.acceptedEvidence : [];
 
   if (evidence.length === 0) {
     return false;
@@ -22,7 +31,15 @@ export function matchesRubric(rubric = {}, features = {}) {
       return false;
     }
 
-    return (features[config.featureKey] || []).includes(item[config.itemKey]);
+    const featureValues = features[config.featureKey] || [];
+    const expectedValue = item[config.itemKey];
+
+    if (item.type === 'comparison') {
+      return featureValues.includes(expectedValue)
+        || featureValues.includes(comparisonAliases[expectedValue]);
+    }
+
+    return featureValues.includes(expectedValue);
   });
 }
 
@@ -38,12 +55,13 @@ export function evaluateBlocks(blocks = [], features = {}) {
 
   const completedBlocks = blocks.filter((block) => matchesRubric(block.rubric, features));
   const completedBlockIds = completedBlocks.map((block) => block.id);
+  const completedBlockIdSet = new Set(completedBlockIds);
 
   return {
     completedBlockIds,
     completedNodeIds: completedBlocks.map((block) => block.mermaidNodeId).filter(Boolean),
     pendingBlockIds: blocks
-      .filter((block) => !completedBlockIds.includes(block.id))
+      .filter((block) => !completedBlockIdSet.has(block.id))
       .map((block) => block.id),
     error: '',
   };

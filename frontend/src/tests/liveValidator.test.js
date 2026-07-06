@@ -61,6 +61,28 @@ describe('evaluateBlocks', () => {
 });
 
 describe('matchesRubric', () => {
+  it('fails closed when rubric evidence is missing or malformed', () => {
+    expect(matchesRubric(undefined, {
+      calls: ['input'],
+    })).toBe(false);
+
+    expect(matchesRubric({}, {
+      calls: ['input'],
+    })).toBe(false);
+
+    expect(matchesRubric({
+      acceptedEvidence: 'input',
+    }, {
+      calls: ['input'],
+    })).toBe(false);
+
+    expect(matchesRubric({
+      acceptedEvidence: { type: 'call', name: 'input' },
+    }, {
+      calls: ['input'],
+    })).toBe(false);
+  });
+
   it('matches operator and comparison evidence by name', () => {
     expect(matchesRubric({
       acceptedEvidence: [{ type: 'operator', name: '+=' }],
@@ -72,6 +94,20 @@ describe('matchesRubric', () => {
       acceptedEvidence: [{ type: 'comparison', name: '<=' }],
     }, {
       comparisons: ['<='],
+    })).toBe(true);
+  });
+
+  it('matches comparison evidence by symbol aliases or direct AST names', () => {
+    expect(matchesRubric({
+      acceptedEvidence: [{ type: 'comparison', name: '<=' }],
+    }, {
+      comparisons: ['LtE'],
+    })).toBe(true);
+
+    expect(matchesRubric({
+      acceptedEvidence: [{ type: 'comparison', name: 'GtE' }],
+    }, {
+      comparisons: ['GtE'],
     })).toBe(true);
   });
 
