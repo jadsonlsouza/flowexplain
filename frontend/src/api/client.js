@@ -1,0 +1,72 @@
+export class ApiClient {
+  constructor(baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000') {
+    this.baseUrl = baseUrl.replace(/\/$/, '');
+  }
+
+  async listSubjects() {
+    const data = await this.request('/api/subjects');
+    return data.subjects || [];
+  }
+
+  async listExercises(subjectId) {
+    const data = await this.request(`/api/subjects/${encodeURIComponent(subjectId)}/exercises`);
+    return data.exercises || [];
+  }
+
+  async getExercise(exerciseId) {
+    const data = await this.request(`/api/exercises/${encodeURIComponent(exerciseId)}`);
+    return data.exercise;
+  }
+
+  async createDraft(payload) {
+    const data = await this.request('/api/exercises/drafts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return data.exercise;
+  }
+
+  async updateDraft(exerciseId, payload) {
+    const data = await this.request(`/api/exercises/${encodeURIComponent(exerciseId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    return data.exercise;
+  }
+
+  async approveExercise(exerciseId) {
+    const data = await this.request(`/api/exercises/${encodeURIComponent(exerciseId)}/approve`, {
+      method: 'POST',
+    });
+    return data.exercise;
+  }
+
+  async requestHint(exerciseId, payload) {
+    return this.request(`/api/exercises/${encodeURIComponent(exerciseId)}/hint`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async requestFinalReview(exerciseId, payload) {
+    return this.request(`/api/exercises/${encodeURIComponent(exerciseId)}/final-review`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async request(path, options = {}) {
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.headers || {}),
+      },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error || 'Erro inesperado.');
+    }
+    return data;
+  }
+}
