@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import App from '../App.vue';
 import { createWorkerClient } from '../lib/pyodideWorkerClient.js';
 import CatalogView from '../views/CatalogView.vue';
+import PracticeView from '../views/PracticeView.vue';
 
 let mockApi;
 
@@ -58,7 +59,16 @@ describe('App teacher workflow', () => {
   });
 
   it('loads catalog subjects and opens an exercise from the catalog', async () => {
-    const wrapper = mount(App);
+    const wrapper = mount(App, {
+      global: {
+        stubs: {
+          PracticeView: {
+            props: ['exerciseId'],
+            template: '<section>Prática aberta: {{ exerciseId }}</section>',
+          },
+        },
+      },
+    });
     await flushPromises();
 
     expect(wrapper.text()).toContain('Assuntos');
@@ -72,8 +82,7 @@ describe('App teacher workflow', () => {
 
     await wrapper.get('button.exercise-card').trigger('click');
 
-    expect(wrapper.text()).toContain('Exercício selecionado');
-    expect(wrapper.text()).toContain('ID: ex-1');
+    expect(wrapper.text()).toContain('Prática aberta: ex-1');
   });
 
   it('creates, saves, and approves a draft before returning to the catalog', async () => {
@@ -190,5 +199,52 @@ describe('pyodide worker client', () => {
     const result = await client.runCode('print(10)', '');
 
     expect(result.stdout).toBe('10\n');
+  });
+});
+
+describe('PracticeView', () => {
+  it('shows progress and asks for hints with pending blocks', async () => {
+    const api = {
+      getExercise: vi.fn(async () => ({
+        id: 'e1',
+        title: 'Dobro',
+        prompt: 'Leia e dobre.',
+        mermaid: 'flowchart TD\nB[/"Ler número"/]',
+        blocks: [
+          {
+            id: 'read',
+            mermaidNodeId: 'B',
+            label: 'Ler número',
+            kind: 'input',
+            rubric: { acceptedEvidence: [{ type: 'call', name: 'input' }] },
+            hint: 'Leia o número.',
+          },
+        ],
+        examples: [{ label: 'Cinco', stdin: '5\n', expected_stdout: '10\n' }],
+      })),
+      requestHint: vi.fn(async () => ({ hint: 'Comece lendo a entrada.' })),
+      requestFinalReview: vi.fn(async () => ({ feedback: 'Boa solução.' })),
+    };
+    const workerClient = {
+      analyzeCode: vi.fn(async () => ({ syntaxOk: true, calls: [], astNodes: [], operators: [] })),
+      runCode: vi.fn(async () => ({ stdout: '', stderr: '', timedOut: false })),
+      terminate: vi.fn(),
+    };
+
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('0 de 1 blocos');
+    await wrapper.get('[data-testid="hint-button"]').trigger('click');
+    await flushPromises();
+
+    expect(api.requestHint).toHaveBeenCalledWith('e1', {
+      studentCode: '',
+      pendingBlockIds: ['read'],
+    });
+    expect(wrapper.text()).toContain('Comece lendo a entrada.');
   });
 });

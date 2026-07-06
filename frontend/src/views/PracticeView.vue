@@ -1,0 +1,197 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import MermaidChart from '../components/MermaidChart.vue';
+import PythonEditor from '../components/PythonEditor.vue';
+import { evaluateBlocks } from '../lib/liveValidator.js';
+import { createWorkerClient } from '../lib/pyodideWorkerClient.js';
+
+const props = defineProps({
+  api: {
+    type: Object,
+    required: true,
+  },
+  exerciseId: {
+    type: String,
+    required: true,
+  },
+  workerClient: {
+    type: Object,
+    default: null,
+  },
+});
+
+const exercise = ref(null);
+const studentCode = ref('');
+const stdin = ref('');
+const runResult = ref(null);
+const outputText = ref('');
+const hint = ref('');
+const finalReview = ref('');
+const hintLoading = ref(false);
+const reviewLoading = ref(false);
+const running = ref(false);
+const activeNode = ref(null);
+const validation = ref({ completedBlockIds: [], completedNodeIds: [], pendingBlockIds: [], error: '' });
+const worker = props.workerClient || createWorkerClient();
+let analyzeRequestId = 0;
+
+const totalBlocks = computed(() => exercise.value?.blocks?.length || 0);
+const completedCount = computed(() => validation.value.completedBlockIds.length);
+
+onMounted(async () => {
+  exercise.value = await props.api.getExercise(props.exerciseId);
+  validation.value = evaluateBlocks(exercise.value.blocks || [], {
+    syntaxOk: true,
+    calls: [],
+    astNodes: [],
+    operators: [],
+  });
+});
+
+watch(studentCode, async (code) => {
+  if (!exercise.value) {
+    return;
+  }
+
+  const requestId = analyzeRequestId + 1;
+  analyzeRequestId = requestId;
+  const features = await worker.analyzeCode(code);
+
+  if (requestId !== analyzeRequestId) {
+    return;
+  }
+
+  validation.value = evaluateBlocks(exercise.value.blocks || [], features);
+});
+
+function loadFirstExample() {
+  const example = exercise.value?.examples?.[0];
+
+  if (example) {
+    stdin.value = example.stdin;
+  }
+}
+
+async function runCode() {
+  running.value = true;
+
+  try {
+    runResult.value = await worker.runCode(studentCode.value, stdin.value);
+    outputText.value = runResult.value.stderr || runResult.value.stdout || 'Sem saída.';
+  } finally {
+    running.value = false;
+  }
+}
+
+async function requestHint() {
+  if (!exercise.value) {
+    return;
+  }
+
+  hintLoading.value = true;
+
+  try {
+    const response = await props.api.requestHint(exercise.value.id, {
+      studentCode: studentCode.value,
+      pendingBlockIds: validation.value.pendingBlockIds,
+    });
+    hint.value = response.hint;
+  } finally {
+    hintLoading.value = false;
+  }
+}
+
+async function requestFinalReview() {
+  if (!exercise.value) {
+    return;
+  }
+
+  reviewLoading.value = true;
+
+  try {
+    const response = await props.api.requestFinalReview(exercise.value.id, {
+      studentCode: studentCode.value,
+      runResult: runResult.value || {},
+    });
+    finalReview.value = response.feedback;
+  } finally {
+    reviewLoading.value = false;
+  }
+}
+
+onBeforeUnmount(() => {
+  worker.terminate?.();
+});
+</script>
+
+<template>
+  <section class="practice-grid">
+    <aside class="flow-column panel">
+      <div class="panel-header">
+        <div>
+          <p class="eyebrow">Fluxograma vivo</p>
+          <h2>{{ exercise?.title || 'Carregando...' }}</h2>
+        </div>
+        <strong>{{ completedCount }} de {{ totalBlocks }} blocos</strong>
+      </div>
+
+      <MermaidChart
+        v-if="exercise"
+        :code="exercise.mermaid"
+        :completed-node-ids="validation.completedNodeIds"
+        :active-node-id="activeNode?.nodeId || ''"
+        @node-click="activeNode = $event"
+      />
+      <p v-if="validation.error" class="status status-error">{{ validation.error }}</p>
+    </aside>
+
+    <section class="work-column panel stack">
+      <article v-if="exercise" class="prompt-box">
+        <h3>Enunciado</h3>
+        <p>{{ exercise.prompt }}</p>
+      </article>
+
+      <PythonEditor v-model="studentCode" />
+
+      <div class="execution-grid">
+        <label class="field">
+          <span>Entrada de teste</span>
+          <textarea v-model="stdin" rows="5" class="code-font" />
+        </label>
+        <div class="stack">
+          <div class="button-row">
+            <button class="button secondary" type="button" :disabled="!exercise" @click="loadFirstExample">
+              Carregar exemplo
+            </button>
+            <button class="button primary" type="button" :disabled="running || !exercise" @click="runCode">
+              {{ running ? 'Rodando...' : 'Rodar' }}
+            </button>
+          </div>
+          <pre class="output-box">{{ outputText }}</pre>
+        </div>
+      </div>
+
+      <div class="button-row">
+        <button
+          data-testid="hint-button"
+          class="button secondary"
+          type="button"
+          :disabled="hintLoading || !exercise"
+          @click="requestHint"
+        >
+          {{ hintLoading ? 'Pedindo...' : 'Pedir ajuda' }}
+        </button>
+        <button
+          class="button primary"
+          type="button"
+          :disabled="reviewLoading || !exercise"
+          @click="requestFinalReview"
+        >
+          {{ reviewLoading ? 'Verificando...' : 'Verificar solução' }}
+        </button>
+      </div>
+      <p v-if="hint" class="feedback-box">{{ hint }}</p>
+      <p v-if="finalReview" class="feedback-box">{{ finalReview }}</p>
+    </section>
+  </section>
+</template>

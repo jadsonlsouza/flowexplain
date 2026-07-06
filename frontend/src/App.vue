@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { ApiClient } from './api/client.js';
 import CatalogView from './views/CatalogView.vue';
 import CreateExerciseView from './views/CreateExerciseView.vue';
+import PracticeView from './views/PracticeView.vue';
 import ReviewDraftView from './views/ReviewDraftView.vue';
 
 const api = new ApiClient();
@@ -64,13 +65,6 @@ function openExercise(exerciseId) {
       :draft="currentDraft"
       @approved="showCatalog"
     />
-    <section v-else class="panel stack">
-      <div class="section-heading">
-        <p class="eyebrow">Prática</p>
-        <h2>Exercício selecionado</h2>
-      </div>
-      <p class="muted">Área de prática será conectada em uma próxima etapa.</p>
-      <p v-if="selectedExerciseId" class="code-pill">ID: {{ selectedExerciseId }}</p>
-    </section>
+    <PracticeView v-else :api="api" :exercise-id="selectedExerciseId" />
   </main>
 </template>
