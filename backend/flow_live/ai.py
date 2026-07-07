@@ -21,6 +21,15 @@ Todos os nós Mermaid devem usar texto entre aspas.
 Entrada e saída devem usar paralelogramo, por exemplo A[/"Ler número"/].
 O JSON deve conter title, subject, prompt, referenceCode, mermaid, blocks e examples.
 Cada bloco deve conter id, mermaidNodeId, label, kind, rubric e hint.
+rubric deve ser sempre um objeto JSON neste formato:
+{"acceptedEvidence":[{"type":"call","name":"input"}]}.
+Tipos permitidos em acceptedEvidence:
+- {"type":"call","name":"input"} ou {"type":"call","name":"print"}
+- {"type":"ast_node","node":"For"} ou {"type":"ast_node","node":"While"}
+- {"type":"operator","name":"+="}
+- {"type":"comparison","name":"<="}
+- {"type":"assignment"}
+Nunca retorne rubric como texto, lista solta ou explicação.
 """.strip()
     user = {
         "subject": subject,

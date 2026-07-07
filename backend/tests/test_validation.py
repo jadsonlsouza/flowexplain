@@ -94,3 +94,21 @@ def test_normalize_rejects_non_list_examples_when_present():
 
     with pytest.raises(GeneratedPayloadError, match="examples"):
         normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+
+def test_normalize_wraps_list_rubric_as_accepted_evidence():
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = [{"type": "call", "name": "input"}]
+
+    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+    assert normalized["blocks"][0]["rubric"] == {"acceptedEvidence": [{"type": "call", "name": "input"}]}
+
+
+def test_normalize_keeps_non_object_rubric_pending_instead_of_failing():
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = "usar input"
+
+    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+    assert normalized["blocks"][0]["rubric"] == {"acceptedEvidence": []}

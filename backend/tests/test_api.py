@@ -263,7 +263,7 @@ def test_update_approved_draft_returns_409(client):
 
 
 def test_create_draft_missing_ai_config_returns_503(monkeypatch, tmp_path):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "")
     app = create_app(
         {
             "TESTING": True,

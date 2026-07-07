@@ -46,9 +46,7 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
         mermaid_node_id = clean_required(block.get("mermaidNodeId"), "mermaidNodeId")
         if mermaid_node_id not in mermaid_node_ids:
             raise GeneratedPayloadError(f"mermaidNodeId {mermaid_node_id} does not exist in mermaid.")
-        rubric = block.get("rubric")
-        if not isinstance(rubric, dict):
-            raise GeneratedPayloadError(f"block {block_id} rubric must be an object.")
+        rubric = normalize_rubric(block.get("rubric"))
         normalized_blocks.append(
             {
                 "id": block_id,
@@ -101,3 +99,15 @@ def clean_required(value, label):
     if not cleaned:
         raise GeneratedPayloadError(f"{label} is required.")
     return cleaned
+
+
+def normalize_rubric(rubric):
+    if isinstance(rubric, dict):
+        evidence = rubric.get("acceptedEvidence", [])
+        if not isinstance(evidence, list):
+            evidence = []
+        return {**rubric, "acceptedEvidence": evidence}
+    if isinstance(rubric, list):
+        evidence = [item for item in rubric if isinstance(item, dict)]
+        return {"acceptedEvidence": evidence}
+    return {"acceptedEvidence": []}
