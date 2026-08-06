@@ -99,6 +99,36 @@ def test_normalize_student_flow_payload_returns_the_unified_contract():
     }
 
 
+def test_normalize_student_flow_payload_maps_reference_block_aliases_to_mermaid_ids():
+    payload = valid_payload()
+    payload["comparison"]["matches"][0]["referenceNodeId"] = "2"
+    payload["comparison"]["missingReferenceNodeIds"] = ["3"]
+    payload["comparison"]["pathDifferences"][0]["earlierReferenceNodeId"] = "2"
+    payload["comparison"]["pathDifferences"][0]["laterReferenceNodeId"] = "3"
+
+    normalized = normalize_student_flow_payload(
+        payload,
+        {"B", "C"},
+        reference_node_aliases={"2": "B", "3": "C"},
+    )
+
+    assert normalized["comparison"]["matches"][0]["referenceNodeId"] == "B"
+    assert normalized["comparison"]["missingReferenceNodeIds"] == ["C"]
+    assert normalized["comparison"]["pathDifferences"][0]["earlierReferenceNodeId"] == "B"
+    assert normalized["comparison"]["pathDifferences"][0]["laterReferenceNodeId"] == "C"
+
+
+def test_normalize_student_flow_payload_defaults_optional_node_metadata():
+    payload = valid_payload()
+    payload["nodes"][2].pop("lines")
+    payload["nodes"][2].pop("evidence")
+
+    normalized = normalize_student_flow_payload(payload, {"B", "C"})
+
+    assert normalized["nodes"][2]["lines"] == []
+    assert normalized["nodes"][2]["evidence"] == []
+
+
 def test_normalize_student_flow_payload_rejects_non_flowchart_mermaid():
     payload = valid_payload()
     payload["mermaid"] = 'sequenceDiagram\nS1->>S2: ler'

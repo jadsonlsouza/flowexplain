@@ -69,12 +69,16 @@ def test_student_flow_prompt_uses_reference_flow_but_not_reference_code():
     messages = build_student_flow_messages(exercise_fixture(), "print('aluno')")
 
     combined = "\n".join(message["content"] for message in messages)
+    user_payload = json.loads(messages[1]["content"])
 
-    assert json.loads(messages[1]["content"])["mermaid"] == exercise_fixture()["mermaid"]
+    assert user_payload["mermaid"] == exercise_fixture()["mermaid"]
+    assert user_payload["blocks"] == [{"id": "B", "label": "Ler nota", "kind": "input"}]
     assert "print('segredo do gabarito')" not in combined
     assert "studentCode" in combined
     assert "flowchart TD" in combined
     assert "paralelogramo" in combined
+    assert "Use o campo id de blocks" in messages[0]["content"]
+    assert "português do Brasil" in messages[0]["content"]
 
 
 def test_openai_service_requires_api_key():

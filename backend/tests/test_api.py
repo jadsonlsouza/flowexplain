@@ -382,6 +382,33 @@ def test_student_flow_endpoint_returns_normalized_abstract_flow(assistant_client
     assert response.get_json()["flow"]["comparison"]["missingReferenceNodeIds"] == ["C"]
 
 
+def test_student_flow_endpoint_maps_reference_block_ids_to_mermaid_node_ids(tmp_path):
+    class BlockIdAssistant(FakeAssistant):
+        def generate_student_flow(self, exercise, student_code):
+            payload = super().generate_student_flow(exercise, student_code)
+            payload["comparison"]["matches"][0]["referenceNodeId"] = "read"
+            return payload
+
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": BlockIdAssistant(),
+        }
+    )
+    client = app.test_client()
+    exercise_id = create_approved_exercise(client)
+
+    response = client.post(
+        f"/api/exercises/{exercise_id}/student-flow",
+        json={"studentCode": "nota = input()"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["flow"]["comparison"]["matches"][0]["referenceNodeId"] == "B"
+
+
 def test_student_flow_endpoint_returns_404_for_missing_exercise(assistant_client):
     response = assistant_client.post(
         "/api/exercises/missing/student-flow",

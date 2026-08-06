@@ -47,7 +47,7 @@ MERMAID_CONNECTION_PATTERN = re.compile(
 )
 
 
-def normalize_student_flow_payload(data, reference_node_ids):
+def normalize_student_flow_payload(data, reference_node_ids, reference_node_aliases=None):
     if not isinstance(data, dict):
         raise StudentFlowPayloadError("student flow payload must be a JSON object.")
 
@@ -58,7 +58,12 @@ def normalize_student_flow_payload(data, reference_node_ids):
     _validate_mermaid_node_ids(mermaid_node_ids, node_ids)
     _validate_mermaid_connection_endpoints(mermaid, mermaid_node_ids, node_ids)
     edges = _normalize_edges(data.get("edges"), node_ids)
-    comparison = _normalize_comparison(data.get("comparison"), node_ids, reference_node_ids)
+    comparison = _normalize_comparison(
+        data.get("comparison"),
+        node_ids,
+        reference_node_ids,
+        reference_node_aliases or {},
+    )
 
     return {
         "mermaid": mermaid,
@@ -99,7 +104,7 @@ def _normalize_nodes(value, mermaid_node_ids):
         if kind not in ALLOWED_NODE_KINDS:
             raise StudentFlowPayloadError(f"node kind is not allowed: {kind}")
 
-        evidence = node.get("evidence")
+        evidence = node.get("evidence", [])
         if not isinstance(evidence, list):
             raise StudentFlowPayloadError("node evidence must be a list.")
         if not all(isinstance(item, dict) for item in evidence):
@@ -110,7 +115,7 @@ def _normalize_nodes(value, mermaid_node_ids):
                 "id": node_id,
                 "label": _clean_required(node.get("label"), "node label", clean_label=True),
                 "kind": kind,
-                "lines": _normalize_lines(node.get("lines")),
+                "lines": _normalize_lines(node.get("lines", [])),
                 "evidence": [dict(item) for item in evidence],
             }
         )
@@ -171,32 +176,43 @@ def _normalize_edges(value, node_ids):
     return edges
 
 
-def _normalize_comparison(value, node_ids, reference_node_ids):
+def _normalize_comparison(value, node_ids, reference_node_ids, reference_node_aliases):
     if not isinstance(value, dict):
         raise StudentFlowPayloadError("comparison must be an object.")
     reference_ids = {_normalize_node_id(node_id, "reference node id") for node_id in reference_node_ids}
+    reference_aliases = _normalize_reference_aliases(reference_node_aliases, reference_ids)
 
     return {
-        "matches": _normalize_matches(value.get("matches"), node_ids, reference_ids),
+        "matches": _normalize_matches(value.get("matches"), node_ids, reference_ids, reference_aliases),
         "missingReferenceNodeIds": _normalize_reference_ids(
-            value.get("missingReferenceNodeIds"), reference_ids, "missingReferenceNodeIds"
+            value.get("missingReferenceNodeIds"),
+            reference_ids,
+            reference_aliases,
+            "missingReferenceNodeIds",
         ),
         "extraStudentNodeIds": _normalize_student_ids(
             value.get("extraStudentNodeIds"), node_ids, "extraStudentNodeIds"
         ),
-        "pathDifferences": _normalize_path_differences(value.get("pathDifferences"), node_ids, reference_ids),
+        "pathDifferences": _normalize_path_differences(
+            value.get("pathDifferences"), node_ids, reference_ids, reference_aliases
+        ),
         "summary": clean_mermaid_label(value.get("summary")),
     }
 
 
-def _normalize_matches(value, node_ids, reference_ids):
+def _normalize_matches(value, node_ids, reference_ids, reference_aliases):
     _require_list(value, "matches")
     matches = []
     for index, match in enumerate(value):
         if not isinstance(match, dict):
             raise StudentFlowPayloadError(f"match {index + 1} must be an object.")
         student_node_id = _normalize_node_id(match.get("studentNodeId"), "match studentNodeId")
-        reference_node_id = _normalize_node_id(match.get("referenceNodeId"), "match referenceNodeId")
+        reference_node_id = _normalize_reference_node_id(
+            match.get("referenceNodeId"),
+            "match referenceNodeId",
+            reference_ids,
+            reference_aliases,
+        )
         if student_node_id not in node_ids:
             raise StudentFlowPayloadError(f"unknown student node: {student_node_id}")
         if reference_node_id not in reference_ids:
@@ -220,16 +236,15 @@ def _normalize_student_ids(value, node_ids, field):
     return normalized
 
 
-def _normalize_reference_ids(value, reference_ids, field):
+def _normalize_reference_ids(value, reference_ids, reference_aliases, field):
     _require_list(value, field)
-    normalized = [_normalize_node_id(node_id, field) for node_id in value]
-    unknown = set(normalized) - reference_ids
-    if unknown:
-        raise StudentFlowPayloadError(f"unknown reference node: {sorted(unknown)[0]}")
-    return normalized
+    return [
+        _normalize_reference_node_id(node_id, field, reference_ids, reference_aliases)
+        for node_id in value
+    ]
 
 
-def _normalize_path_differences(value, node_ids, reference_ids):
+def _normalize_path_differences(value, node_ids, reference_ids, reference_aliases):
     _require_list(value, "pathDifferences")
     differences = []
     for index, difference in enumerate(value):
@@ -246,9 +261,9 @@ def _normalize_path_differences(value, node_ids, reference_ids):
         for field in REFERENCE_PATH_REFERENCE_FIELDS:
             if field not in difference:
                 continue
-            node_id = _normalize_node_id(difference[field], field)
-            if node_id not in reference_ids:
-                raise StudentFlowPayloadError(f"unknown reference node: {node_id}")
+            node_id = _normalize_reference_node_id(
+                difference[field], field, reference_ids, reference_aliases
+            )
             normalized[field] = node_id
         if "missingLabels" in difference:
             _require_list(difference["missingLabels"], "missingLabels")
@@ -260,6 +275,25 @@ def _normalize_path_differences(value, node_ids, reference_ids):
 def _require_list(value, field):
     if not isinstance(value, list):
         raise StudentFlowPayloadError(f"{field} must be a list.")
+
+
+def _normalize_reference_aliases(value, reference_ids):
+    aliases = {}
+    for alias, target in value.items():
+        cleaned_alias = str(alias or "").strip()
+        target_id = _normalize_node_id(target, "reference node alias target")
+        if cleaned_alias and target_id in reference_ids:
+            aliases[cleaned_alias] = target_id
+    return aliases
+
+
+def _normalize_reference_node_id(value, label, reference_ids, reference_aliases):
+    raw_id = _clean_required(value, label)
+    node_id = reference_aliases.get(raw_id, raw_id)
+    node_id = _normalize_node_id(node_id, label)
+    if node_id not in reference_ids:
+        raise StudentFlowPayloadError(f"unknown reference node: {node_id}")
+    return node_id
 
 
 def _normalize_node_id(value, label):

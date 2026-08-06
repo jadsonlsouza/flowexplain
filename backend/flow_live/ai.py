@@ -116,6 +116,7 @@ def build_student_flow_messages(exercise, student_code):
     system = """
 Você é um tutor de programação Python. Gere um fluxograma abstrato e didático do código do aluno.
 Responda exclusivamente com JSON válido.
+Escreva todos os rótulos, motivos e resumos destinados ao aluno em português do Brasil.
 
 REGRAS PEDAGÓGICAS DO FLUXOGRAMA
 A explicação tem que ser abstrata, evitando códigos explícitos de programação.
@@ -151,12 +152,21 @@ Cada edge deve conter from, to e label.
 comparison deve conter matches, missingReferenceNodeIds, extraStudentNodeIds, pathDifferences e summary.
 Cada item de matches deve conter studentNodeId, referenceNodeId e reason.
 Use somente IDs de nodes gerados para studentNodeId, extraStudentNodeIds e referências de caminho do aluno.
-Use somente IDs dos blocos de referência fornecidos para referenceNodeId, missingReferenceNodeIds e referências de caminho do gabarito.
+Use o campo id de blocks, sem alterar ou inventar valores, para referenceNodeId, missingReferenceNodeIds e referências de caminho do gabarito.
 """.strip()
+    reference_blocks = [
+        {
+            "id": block.get("mermaidNodeId"),
+            "label": block.get("label", ""),
+            "kind": block.get("kind", "process"),
+        }
+        for block in exercise.get("blocks", [])
+        if block.get("mermaidNodeId")
+    ]
     user = {
         "prompt": exercise.get("prompt", ""),
         "mermaid": exercise.get("mermaid", ""),
-        "blocks": exercise.get("blocks", []),
+        "blocks": reference_blocks,
         "studentCode": student_code,
     }
     return [

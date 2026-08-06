@@ -179,6 +179,11 @@ def create_app(test_config=None):
             flow = normalize_student_flow_payload(
                 generated,
                 extract_mermaid_node_ids(exercise["mermaid"]),
+                reference_node_aliases={
+                    str(block.get("id")): block.get("mermaidNodeId")
+                    for block in exercise.get("blocks", [])
+                    if block.get("id") is not None and block.get("mermaidNodeId")
+                },
             )
         except MissingAIConfiguration as exc:
             return jsonify({"error": str(exc)}), 503
