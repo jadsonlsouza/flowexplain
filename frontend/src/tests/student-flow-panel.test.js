@@ -131,7 +131,7 @@ function mountPanel(overrides = {}) {
   const workerClient = overrides.workerClient || {
     generateFlowTree: vi.fn(async () => ({ syntaxOk: true, tree: moduleTree() })),
   };
-  const wrapper = mount(StudentFlowPanel, {
+  const mountOptions = {
     props: {
       api,
       exercise,
@@ -147,7 +147,11 @@ function mountPanel(overrides = {}) {
         },
       },
     },
-  });
+  };
+  if (overrides.attachTo) {
+    mountOptions.attachTo = overrides.attachTo;
+  }
+  const wrapper = mount(StudentFlowPanel, mountOptions);
 
   return { api, workerClient, wrapper };
 }
@@ -203,6 +207,85 @@ describe('StudentFlowPanel explicit generation', () => {
 
     expect(wrapper.get('[data-testid="collapse-flow-panel"]').attributes('aria-expanded')).toBe('true');
     expect(wrapper.get('[data-testid="tab-abstract"]').attributes('aria-selected')).toBe('true');
+  });
+
+  it('reopens the matching tab when each deferred generator succeeds', async () => {
+    const astRequest = createDeferred();
+    const abstractRequest = createDeferred();
+    const { wrapper } = mountPanel({
+      api: { generateStudentFlow: vi.fn(() => abstractRequest.promise) },
+      workerClient: { generateFlowTree: vi.fn(() => astRequest.promise) },
+    });
+
+    await wrapper.get('[data-testid="generate-ast"]').trigger('click');
+    await wrapper.get('[data-testid="tab-abstract"]').trigger('click');
+    await wrapper.get('[data-testid="collapse-flow-panel"]').trigger('click');
+    astRequest.resolve({ syntaxOk: true, tree: moduleTree() });
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="collapse-flow-panel"]').attributes('aria-expanded')).toBe('true');
+    expect(wrapper.get('[data-testid="tab-ast"]').attributes('aria-selected')).toBe('true');
+
+    await wrapper.get('[data-testid="generate-abstract"]').trigger('click');
+    await wrapper.get('[data-testid="tab-comparison"]').trigger('click');
+    await wrapper.get('[data-testid="collapse-flow-panel"]').trigger('click');
+    abstractRequest.resolve(createFlow('Abstrato tardio'));
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="collapse-flow-panel"]').attributes('aria-expanded')).toBe('true');
+    expect(wrapper.get('[data-testid="tab-abstract"]').attributes('aria-selected')).toBe('true');
+  });
+
+  it('uses roving tabindex and keyboard navigation across tabs', async () => {
+    const { wrapper } = mountPanel({ attachTo: document.body });
+    const tab = (name) => wrapper.get(`[data-testid="tab-${name}"]`);
+
+    expect(tab('ast').attributes('tabindex')).toBe('0');
+    expect(tab('abstract').attributes('tabindex')).toBe('-1');
+    expect(tab('comparison').attributes('tabindex')).toBe('-1');
+
+    await tab('ast').trigger('keydown', { key: 'ArrowRight' });
+    expect(tab('abstract').attributes('aria-selected')).toBe('true');
+    expect(tab('abstract').attributes('tabindex')).toBe('0');
+    expect(document.activeElement).toBe(tab('abstract').element);
+
+    await tab('abstract').trigger('keydown', { key: 'ArrowLeft' });
+    expect(tab('ast').attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tab('ast').element);
+
+    await tab('ast').trigger('keydown', { key: 'ArrowLeft' });
+    expect(tab('comparison').attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tab('comparison').element);
+
+    await tab('comparison').trigger('keydown', { key: 'ArrowRight' });
+    expect(tab('ast').attributes('aria-selected')).toBe('true');
+
+    await tab('ast').trigger('keydown', { key: 'End' });
+    expect(tab('comparison').attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tab('comparison').element);
+
+    await tab('comparison').trigger('keydown', { key: 'Home' });
+    expect(tab('ast').attributes('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tab('ast').element);
+
+    wrapper.unmount();
+  });
+
+  it('connects the collapse control, tabs, and active tabpanel with ARIA ids', async () => {
+    const { wrapper } = mountPanel();
+    const toggle = wrapper.get('[data-testid="collapse-flow-panel"]');
+
+    expect(toggle.attributes('aria-controls')).toBe(wrapper.get('.student-flow-panel__body').attributes('id'));
+
+    for (const name of ['ast', 'abstract', 'comparison']) {
+      const tab = wrapper.get(`[data-testid="tab-${name}"]`);
+      await tab.trigger('click');
+      const tabpanel = wrapper.get('[role="tabpanel"]');
+
+      expect(tab.attributes('id')).toBeTruthy();
+      expect(tab.attributes('aria-controls')).toBe(tabpanel.attributes('id'));
+      expect(tabpanel.attributes('aria-labelledby')).toBe(tab.attributes('id'));
+    }
   });
 
   it('preserves generated flows across tabs and collapse cycles', async () => {

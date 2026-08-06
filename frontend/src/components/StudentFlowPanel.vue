@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, useId } from 'vue';
 import { ChevronDown, ChevronUp } from 'lucide-vue-next';
 import MermaidChart from './MermaidChart.vue';
 import { compareStudentFlow } from '../lib/flowComparison.js';
@@ -27,6 +27,7 @@ const props = defineProps({
 const isOpen = ref(true);
 const activeTab = ref('ast');
 const comparisonMode = ref('ast');
+const tabList = ref(null);
 const astResult = ref(null);
 const abstractResult = ref(null);
 const astLoading = ref(false);
@@ -35,6 +36,19 @@ const astError = ref('');
 const abstractError = ref('');
 let astRequestId = 0;
 let abstractRequestId = 0;
+const instanceId = useId();
+const bodyId = `${instanceId}-student-flow-body`;
+const tabOrder = ['ast', 'abstract', 'comparison'];
+const tabIds = {
+  ast: `${instanceId}-student-flow-tab-ast`,
+  abstract: `${instanceId}-student-flow-tab-abstract`,
+  comparison: `${instanceId}-student-flow-tab-comparison`,
+};
+const tabpanelIds = {
+  ast: `${instanceId}-student-flow-panel-ast`,
+  abstract: `${instanceId}-student-flow-panel-abstract`,
+  comparison: `${instanceId}-student-flow-panel-comparison`,
+};
 
 const comparisonResult = computed(() => {
   if (comparisonMode.value === 'ast') {
@@ -71,6 +85,28 @@ function pathDifferenceLabel(difference) {
   return `Diferença de caminho em ${studentLabel(difference.studentNodeId)}.`;
 }
 
+function handleTabKeydown(event, currentTab) {
+  const currentIndex = tabOrder.indexOf(currentTab);
+  let nextIndex;
+
+  if (event.key === 'ArrowRight') {
+    nextIndex = (currentIndex + 1) % tabOrder.length;
+  } else if (event.key === 'ArrowLeft') {
+    nextIndex = (currentIndex - 1 + tabOrder.length) % tabOrder.length;
+  } else if (event.key === 'Home') {
+    nextIndex = 0;
+  } else if (event.key === 'End') {
+    nextIndex = tabOrder.length - 1;
+  } else {
+    return;
+  }
+
+  event.preventDefault();
+  const nextTab = tabOrder[nextIndex];
+  activeTab.value = nextTab;
+  tabList.value?.querySelector(`[data-tab="${nextTab}"]`)?.focus();
+}
+
 async function generateAst() {
   isOpen.value = true;
   activeTab.value = 'ast';
@@ -90,8 +126,11 @@ async function generateAst() {
       return;
     }
 
+    const flow = buildStudentFlow(result.tree);
+    isOpen.value = true;
+    activeTab.value = 'ast';
     astResult.value = {
-      flow: buildStudentFlow(result.tree),
+      flow,
       sourceCode,
     };
   } catch (error) {
@@ -122,6 +161,8 @@ async function generateAbstract() {
       return;
     }
 
+    isOpen.value = true;
+    activeTab.value = 'abstract';
     abstractResult.value = { flow, sourceCode };
   } catch (error) {
     if (requestId === abstractRequestId) {
@@ -167,6 +208,7 @@ async function generateAbstract() {
           :aria-label="isOpen ? 'Recolher análise do código' : 'Expandir análise do código'"
           :title="isOpen ? 'Recolher análise do código' : 'Expandir análise do código'"
           :aria-expanded="isOpen"
+          :aria-controls="bodyId"
           @click="isOpen = !isOpen"
         >
           <ChevronUp v-if="isOpen" :size="18" aria-hidden="true" />
@@ -175,38 +217,58 @@ async function generateAbstract() {
       </div>
     </header>
 
-    <div v-if="isOpen" class="student-flow-panel__body">
-      <div class="student-flow-panel__tabs" role="tablist" aria-label="Tipos de análise">
+    <div v-if="isOpen" :id="bodyId" class="student-flow-panel__body">
+      <div ref="tabList" class="student-flow-panel__tabs" role="tablist" aria-label="Tipos de análise">
         <button
+          :id="tabIds.ast"
           data-testid="tab-ast"
+          data-tab="ast"
           role="tab"
           type="button"
           :aria-selected="activeTab === 'ast'"
+          :aria-controls="tabpanelIds.ast"
+          :tabindex="activeTab === 'ast' ? 0 : -1"
           @click="activeTab = 'ast'"
+          @keydown="handleTabKeydown($event, 'ast')"
         >
           Meu AST
         </button>
         <button
+          :id="tabIds.abstract"
           data-testid="tab-abstract"
+          data-tab="abstract"
           role="tab"
           type="button"
           :aria-selected="activeTab === 'abstract'"
+          :aria-controls="tabpanelIds.abstract"
+          :tabindex="activeTab === 'abstract' ? 0 : -1"
           @click="activeTab = 'abstract'"
+          @keydown="handleTabKeydown($event, 'abstract')"
         >
           Abstrato
         </button>
         <button
+          :id="tabIds.comparison"
           data-testid="tab-comparison"
+          data-tab="comparison"
           role="tab"
           type="button"
           :aria-selected="activeTab === 'comparison'"
+          :aria-controls="tabpanelIds.comparison"
+          :tabindex="activeTab === 'comparison' ? 0 : -1"
           @click="activeTab = 'comparison'"
+          @keydown="handleTabKeydown($event, 'comparison')"
         >
           Comparação
         </button>
       </div>
 
-      <div v-if="activeTab === 'ast'" role="tabpanel">
+      <div
+        v-if="activeTab === 'ast'"
+        :id="tabpanelIds.ast"
+        role="tabpanel"
+        :aria-labelledby="tabIds.ast"
+      >
         <div v-if="astResult" class="student-flow-panel__result-heading">
           <span v-if="astResult.sourceCode !== studentCode" data-testid="stale-result">Desatualizado</span>
         </div>
@@ -214,7 +276,12 @@ async function generateAbstract() {
         <MermaidChart v-if="astResult" :code="astResult.flow.mermaid" />
         <p v-else>{{ astLoading ? 'Gerando fluxo AST...' : 'Gere o fluxo AST para visualizar a análise.' }}</p>
       </div>
-      <div v-else-if="activeTab === 'abstract'" role="tabpanel">
+      <div
+        v-else-if="activeTab === 'abstract'"
+        :id="tabpanelIds.abstract"
+        role="tabpanel"
+        :aria-labelledby="tabIds.abstract"
+      >
         <div v-if="abstractResult" class="student-flow-panel__result-heading">
           <span v-if="abstractResult.sourceCode !== studentCode" data-testid="stale-result">Desatualizado</span>
         </div>
@@ -222,7 +289,13 @@ async function generateAbstract() {
         <MermaidChart v-if="abstractResult" :code="abstractResult.flow.mermaid" />
         <p v-else>{{ abstractLoading ? 'Gerando fluxo abstrato...' : 'Gere o fluxo abstrato para visualizar a análise.' }}</p>
       </div>
-      <div v-else class="student-flow-comparison" role="tabpanel">
+      <div
+        v-else
+        :id="tabpanelIds.comparison"
+        class="student-flow-comparison"
+        role="tabpanel"
+        :aria-labelledby="tabIds.comparison"
+      >
         <div class="student-flow-panel__segment" aria-label="Origem da comparação">
           <button
             data-testid="comparison-mode-ast"
