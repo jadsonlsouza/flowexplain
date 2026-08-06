@@ -1,0 +1,169 @@
+import { describe, expect, it } from 'vitest';
+import { buildStudentFlow } from '../lib/studentFlow.js';
+
+const node = (type, fields = {}, lineno) => ({
+  type,
+  ...(lineno ? { lineno, endLineno: lineno } : {}),
+  fields,
+});
+
+const moduleNode = (body) => node('Module', { body });
+const nameNode = (name, lineno) => node('Name', { id: name }, lineno);
+const callNode = (name, lineno) => node('Call', {
+  func: nameNode(name, lineno),
+  args: [],
+  keywords: [],
+}, lineno);
+const binOpNode = (name, operator, lineno) => node('BinOp', {
+  left: nameNode(name, lineno),
+  op: node(operator),
+  right: node('Constant', { value: 2 }, lineno),
+}, lineno);
+const assignNode = (name, value, lineno) => node('Assign', {
+  targets: [nameNode(name, lineno)],
+  value,
+}, lineno);
+const exprNode = (value, lineno) => node('Expr', { value }, lineno);
+const compareNode = (name, operator, lineno) => node('Compare', {
+  left: nameNode(name, lineno),
+  ops: [node(operator)],
+  comparators: [node('Constant', { value: 7 }, lineno)],
+}, lineno);
+const printNode = (value, lineno) => exprNode(node('Call', {
+  func: nameNode('print', lineno),
+  args: [node('Constant', { value }, lineno)],
+  keywords: [],
+}, lineno), lineno);
+const ifNode = (test, body, orelse, lineno) => node('If', { test, body, orelse }, lineno);
+const forNode = (name, iterable, body, lineno) => node('For', {
+  target: nameNode(name, lineno),
+  iter: iterable,
+  body,
+  orelse: [],
+}, lineno);
+const appendNode = (name, value, lineno) => exprNode(node('Call', {
+  func: node('Attribute', { value: nameNode(name, lineno), attr: 'append' }, lineno),
+  args: [nameNode(value, lineno)],
+  keywords: [],
+}, lineno), lineno);
+const functionNode = (name, body, lineno) => node('FunctionDef', {
+  name,
+  args: node('arguments', { args: [] }),
+  body,
+  decorator_list: [],
+  returns: null,
+  type_params: [],
+}, lineno);
+const returnNode = (value, lineno) => node('Return', { value }, lineno);
+const whileNode = (test, body, lineno) => node('While', {
+  test,
+  body,
+  orelse: [],
+}, lineno);
+const annAssignNode = (name, value, lineno) => node('AnnAssign', {
+  target: nameNode(name, lineno),
+  annotation: nameNode('int', lineno),
+  value,
+  simple: 1,
+}, lineno);
+const augAssignNode = (name, value, lineno) => node('AugAssign', {
+  target: nameNode(name, lineno),
+  op: node('Add'),
+  value,
+}, lineno);
+
+describe('buildStudentFlow', () => {
+  it('builds input, process, and output nodes with traceable lines', () => {
+    const flow = buildStudentFlow(moduleNode([
+      assignNode('nota', callNode('input', 1), 1),
+      assignNode('dobro', binOpNode('nota', 'Mult', 2), 2),
+      exprNode(callNode('print', 3), 3),
+    ]));
+
+    expect(flow.nodes.map(({ kind }) => kind)).toEqual(['start', 'input', 'process', 'output', 'end']);
+    expect(flow.nodes[1].lines).toEqual([1]);
+    expect(flow.mermaid).toContain('[/"Ler entrada em nota"/]');
+    expect(flow.mermaid).toContain('[/"Exibir saída"/]');
+  });
+
+  it('connects if branches and loop backs with named edges', () => {
+    const flow = buildStudentFlow(moduleNode([
+      ifNode(compareNode('nota', 'GtE', 1), [printNode('Aprovado', 2)], [printNode('Reprovado', 3)], 1),
+      forNode('item', callNode('range', 4), [appendNode('valores', 'item', 5)], 4),
+    ]));
+
+    expect(flow.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: 'Sim' }),
+      expect.objectContaining({ label: 'Não' }),
+      expect.objectContaining({ label: 'Repetir' }),
+    ]));
+  });
+
+  it('keeps function and return steps in source order', () => {
+    const flow = buildStudentFlow(moduleNode([
+      functionNode('dobrar', [returnNode(nameNode('valor', 2), 2)], 1),
+    ]));
+
+    expect(flow.nodes.map(({ kind }) => kind)).toEqual(['start', 'process', 'process', 'end']);
+    expect(flow.nodes.map(({ label }) => label)).toEqual(['Início', 'Definir função dobrar', 'Retornar valor', 'Fim']);
+    expect(flow.nodes[1].lines).toEqual([1]);
+    expect(flow.nodes[2].lines).toEqual([2]);
+    expect(flow.comparison).toEqual({
+      matches: [],
+      missingReferenceNodeIds: [],
+      extraStudentNodeIds: [],
+      pathDifferences: [],
+      summary: '',
+    });
+  });
+
+  it('models while loops and append calls as accumulation steps', () => {
+    const flow = buildStudentFlow(moduleNode([
+      whileNode(compareNode('tentativas', 'Lt', 1), [appendNode('respostas', 'tentativas', 2)], 1),
+    ]));
+
+    expect(flow.nodes.map(({ kind }) => kind)).toEqual(['start', 'decision', 'process', 'end']);
+    expect(flow.nodes[2].evidence).toEqual([
+      { type: 'call', name: 'append' },
+      { type: 'accumulation' },
+    ]);
+    expect(flow.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: 'Repetir' }),
+      expect.objectContaining({ label: 'Não' }),
+    ]));
+  });
+
+  it('recognizes annotated and augmented assignments', () => {
+    const flow = buildStudentFlow(moduleNode([
+      annAssignNode('idade', callNode('input', 1), 1),
+      augAssignNode('total', node('Constant', { value: 1 }, 2), 2),
+    ]));
+
+    expect(flow.nodes.map(({ kind }) => kind)).toEqual(['start', 'input', 'process', 'end']);
+    expect(flow.nodes[2].evidence).toEqual([
+      { type: 'assignment' },
+      { type: 'accumulation' },
+    ]);
+  });
+
+  it('escapes labels before placing them in Mermaid syntax', () => {
+    const flow = buildStudentFlow(moduleNode([
+      returnNode(node('Constant', { value: 'valor "especial"' }, 1), 1),
+    ]));
+
+    expect(flow.mermaid).toContain('S2["Retornar valor &quot;especial&quot;"]');
+  });
+
+  it('represents generic calls as process nodes with call evidence', () => {
+    const flow = buildStudentFlow(moduleNode([
+      exprNode(callNode('calcular', 1), 1),
+    ]));
+
+    expect(flow.nodes[1]).toMatchObject({
+      kind: 'process',
+      label: 'Chamar calcular',
+      lines: [1],
+      evidence: [{ type: 'call', name: 'calcular' }],
+    });
+  });
+});
