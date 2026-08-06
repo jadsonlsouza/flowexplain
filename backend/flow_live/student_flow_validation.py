@@ -39,6 +39,12 @@ PATH_DIFFERENCE_FIELDS = (
 )
 NODE_ID_PATTERN = re.compile(r"[A-Za-z][\w-]*\Z")
 HTML_PATTERN = re.compile(r"<\s*/?\s*[A-Za-z][^>]*>")
+MERMAID_NODE_SHAPE_PATTERN = r"(?:\s*(?:\(\[.*?\]\)|\[\/.*?\/\]|\[.*?\]|\{.*?\}|\(.*?\)))?"
+MERMAID_CONNECTION_PATTERN = re.compile(
+    rf"(?P<from>[A-Za-z][\w-]*){MERMAID_NODE_SHAPE_PATTERN}\s*"
+    rf"(?:--\s*\"[^\"]*\"\s*-->|-->\|[^|]*\||-->)\s*"
+    rf"(?P<to>[A-Za-z][\w-]*){MERMAID_NODE_SHAPE_PATTERN}"
+)
 
 
 def normalize_student_flow_payload(data, reference_node_ids):
@@ -50,6 +56,7 @@ def normalize_student_flow_payload(data, reference_node_ids):
     nodes = _normalize_nodes(data.get("nodes"), mermaid_node_ids)
     node_ids = {node["id"] for node in nodes}
     _validate_mermaid_node_ids(mermaid_node_ids, node_ids)
+    _validate_mermaid_connection_endpoints(mermaid, mermaid_node_ids, node_ids)
     edges = _normalize_edges(data.get("edges"), node_ids)
     comparison = _normalize_comparison(data.get("comparison"), node_ids, reference_node_ids)
 
@@ -114,6 +121,20 @@ def _validate_mermaid_node_ids(mermaid_node_ids, node_ids):
     missing_nodes = mermaid_node_ids - node_ids
     if missing_nodes:
         raise StudentFlowPayloadError(f"mermaid node id {sorted(missing_nodes)[0]} is missing from nodes.")
+
+
+def _validate_mermaid_connection_endpoints(mermaid, mermaid_node_ids, node_ids):
+    for endpoint in _extract_mermaid_connection_endpoint_ids(mermaid):
+        if endpoint not in mermaid_node_ids or endpoint not in node_ids:
+            raise StudentFlowPayloadError(f"mermaid connection references unknown node: {endpoint}")
+
+
+def _extract_mermaid_connection_endpoint_ids(mermaid):
+    endpoints = set()
+    for line in mermaid.splitlines():
+        for match in MERMAID_CONNECTION_PATTERN.finditer(line):
+            endpoints.update((match.group("from"), match.group("to")))
+    return endpoints
 
 
 def _normalize_lines(value):

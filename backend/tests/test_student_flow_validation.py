@@ -123,6 +123,14 @@ def test_normalize_student_flow_payload_rejects_edge_with_unknown_node():
         normalize_student_flow_payload(payload, {"B", "C"})
 
 
+def test_normalize_student_flow_payload_rejects_unknown_mermaid_connection_endpoint():
+    payload = valid_payload()
+    payload["mermaid"] = f'{payload["mermaid"]}\nS4 -- "Sim" --> X'
+
+    with pytest.raises(StudentFlowPayloadError, match="mermaid connection references unknown node: X"):
+        normalize_student_flow_payload(payload, {"B", "C"})
+
+
 def test_normalize_student_flow_payload_rejects_match_with_unknown_student_node():
     payload = valid_payload()
     payload["comparison"]["matches"][0]["studentNodeId"] = "S99"
