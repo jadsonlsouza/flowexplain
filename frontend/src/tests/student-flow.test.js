@@ -104,6 +104,34 @@ describe('buildStudentFlow', () => {
     ]));
   });
 
+  it('records Compare operators as decision evidence while preserving the If evidence', () => {
+    const flow = buildStudentFlow(moduleNode([
+      ifNode(compareNode('nota', 'LtE', 1), [printNode('Aprovado', 2)], [], 1),
+    ]));
+
+    expect(flow.nodes[1].evidence).toEqual([
+      { type: 'ast_node', node: 'If' },
+      { type: 'comparison', name: '<=' },
+    ]);
+  });
+
+  it('records each distinct operator in a chained comparison', () => {
+    const chainedComparison = node('Compare', {
+      left: nameNode('minimo', 1),
+      ops: [node('Lt'), node('Lt'), node('LtE')],
+      comparators: [nameNode('nota', 1), nameNode('maximo', 1), nameNode('limite', 1)],
+    }, 1);
+    const flow = buildStudentFlow(moduleNode([
+      ifNode(chainedComparison, [printNode('Válido', 2)], [], 1),
+    ]));
+
+    expect(flow.nodes[1].evidence).toEqual([
+      { type: 'ast_node', node: 'If' },
+      { type: 'comparison', name: '<' },
+      { type: 'comparison', name: '<=' },
+    ]);
+  });
+
   it('keeps function and return steps in source order', () => {
     const flow = buildStudentFlow(moduleNode([
       functionNode('dobrar', [returnNode(nameNode('valor', 2), 2)], 1),

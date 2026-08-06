@@ -95,9 +95,12 @@ export function buildStudentFlow(tree) {
     }
 
     if (type === 'If') {
-      const decision = addNode('decision', `Verificar se ${expressionToLabel(fields.test)}`, statement, [
-        { type: 'ast_node', node: 'If' },
-      ]);
+      const decision = addNode(
+        'decision',
+        `Verificar se ${expressionToLabel(fields.test)}`,
+        statement,
+        conditionEvidence('If', fields.test),
+      );
       const consequent = buildBlock(fields.body || []);
       const alternate = buildBlock(fields.orelse || []);
 
@@ -114,7 +117,12 @@ export function buildStudentFlow(tree) {
       const label = type === 'For'
         ? `Repetir para cada ${expressionToLabel(fields.target)} em ${expressionToLabel(fields.iter)}`
         : `Enquanto ${expressionToLabel(fields.test)}`;
-      const decision = addNode('decision', label, statement, [{ type: 'ast_node', node: type }]);
+      const decision = addNode(
+        'decision',
+        label,
+        statement,
+        conditionEvidence(type, fields.test),
+      );
       const body = buildBlock(fields.body || []);
 
       if (body.entry) {
@@ -295,6 +303,50 @@ function expressionToLabel(node) {
 
 function operatorSymbol(node) {
   return operatorSymbols[node?.type] || node?.type || '';
+}
+
+function conditionEvidence(nodeType, test) {
+  const operators = new Set();
+
+  const visit = (current) => {
+    if (!current || typeof current !== 'object') {
+      return;
+    }
+
+    if (current.type === 'Compare') {
+      (fieldsOf(current).ops || []).forEach((operator) => {
+        const symbol = comparisonOperatorSymbol(operator);
+        if (symbol) {
+          operators.add(symbol);
+        }
+      });
+    }
+
+    Object.values(fieldsOf(current)).forEach((value) => {
+      if (Array.isArray(value)) {
+        value.forEach(visit);
+      } else {
+        visit(value);
+      }
+    });
+  };
+
+  visit(test);
+  return [
+    { type: 'ast_node', node: nodeType },
+    ...[...operators].map((name) => ({ type: 'comparison', name })),
+  ];
+}
+
+function comparisonOperatorSymbol(operator) {
+  return {
+    Eq: '==',
+    NotEq: '!=',
+    Lt: '<',
+    LtE: '<=',
+    Gt: '>',
+    GtE: '>=',
+  }[operator?.type] || '';
 }
 
 function fieldsOf(node) {

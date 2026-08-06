@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compareStudentFlow } from '../lib/flowComparison.js';
+import { buildStudentFlow } from '../lib/studentFlow.js';
 
 const referenceBlocks = [
   {
@@ -45,7 +46,47 @@ const studentFlow = {
   ],
 };
 
+const astNode = (type, fields = {}, lineno) => ({
+  type,
+  ...(lineno ? { lineno, endLineno: lineno } : {}),
+  fields,
+});
+
+const comparisonStudentFlow = () => buildStudentFlow(astNode('Module', {
+  body: [astNode('If', {
+    test: astNode('Compare', {
+      left: astNode('Name', { id: 'nota' }, 1),
+      ops: [astNode('LtE')],
+      comparators: [astNode('Constant', { value: 7 }, 1)],
+    }, 1),
+    body: [astNode('Expr', {
+      value: astNode('Call', {
+        func: astNode('Name', { id: 'print' }, 2),
+        args: [],
+        keywords: [],
+      }, 2),
+    }, 2)],
+    orelse: [],
+  }, 1)],
+}));
+
 describe('compareStudentFlow', () => {
+  it('matches a built comparison decision and verifies its Sim and Não paths', () => {
+    const comparison = compareStudentFlow(comparisonStudentFlow(), [{
+      mermaidNodeId: 'B',
+      label: 'Nota é menor ou igual a 7?',
+      kind: 'condition',
+      rubric: { acceptedEvidence: [{ type: 'comparison', name: '<=' }] },
+    }]);
+
+    expect(comparison.matches).toEqual([{
+      studentNodeId: 'S2',
+      referenceNodeId: 'B',
+      reason: 'Evidência exata correspondente',
+    }]);
+    expect(comparison.pathDifferences).toEqual([]);
+  });
+
   it('matches each student evidence once and reports missing and extra nodes', () => {
     const comparison = compareStudentFlow(studentFlow, referenceBlocks);
 
