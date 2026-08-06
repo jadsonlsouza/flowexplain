@@ -171,9 +171,11 @@ describe('CatalogView', () => {
 class FakeWorker {
   constructor() {
     this.listeners = {};
+    this.lastMessage = null;
   }
 
   postMessage(message) {
+    this.lastMessage = message;
     queueMicrotask(() => {
       this.listeners.message({
         data: {
@@ -199,6 +201,18 @@ describe('pyodide worker client', () => {
     const result = await client.runCode('print(10)', '');
 
     expect(result.stdout).toBe('10\n');
+  });
+
+  it('requests a flow tree only through the explicit flow action', async () => {
+    const worker = new FakeWorker();
+    const client = createWorkerClient(worker);
+
+    await client.generateFlowTree('print(10)');
+
+    expect(worker.lastMessage).toMatchObject({
+      type: 'flow',
+      payload: { code: 'print(10)' },
+    });
   });
 });
 

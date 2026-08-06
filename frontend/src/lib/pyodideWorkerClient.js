@@ -46,6 +46,13 @@ export function createWorkerClient(worker = new Worker(new URL('../workers/pyodi
       });
     },
 
+    generateFlowTree(code) {
+      return request('flow', { code }, pyodideReady ? 5000 : 30000).then((result) => {
+        pyodideReady = true;
+        return result;
+      });
+    },
+
     runCode(code, stdin) {
       return request('run', { code, stdin }, pyodideReady ? 6000 : 30000)
         .then((result) => {

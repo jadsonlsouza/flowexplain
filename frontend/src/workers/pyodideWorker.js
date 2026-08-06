@@ -21,6 +21,12 @@ self.addEventListener('message', async (event) => {
       return;
     }
 
+    if (type === 'flow') {
+      const result = await parseFlowTree(pyodide, payload.code || '');
+      self.postMessage({ requestId, ok: true, result });
+      return;
+    }
+
     if (type === 'run') {
       const result = await run(pyodide, payload.code || '', payload.stdin || '');
       self.postMessage({ requestId, ok: true, result });
@@ -152,6 +158,34 @@ except SyntaxError as exc:
     analysis_json = json.dumps({"syntaxOk": False, "error": f"{exc.msg} na linha {exc.lineno}"})
 `);
   return JSON.parse(pyodide.globals.get('analysis_json'));
+}
+
+async function parseFlowTree(pyodide, code) {
+  pyodide.globals.set('student_code', code);
+  pyodide.runPython(`
+import ast, json
+
+code = student_code
+try:
+    tree = ast.parse(code)
+
+    def serialize_node(value):
+        if isinstance(value, ast.AST):
+            return {
+                "type": type(value).__name__,
+                "lineno": getattr(value, "lineno", None),
+                "endLineno": getattr(value, "end_lineno", None),
+                "fields": {name: serialize_node(child) for name, child in ast.iter_fields(value)},
+            }
+        if isinstance(value, list):
+            return [serialize_node(item) for item in value]
+        return value if isinstance(value, (str, int, float, bool)) or value is None else str(value)
+
+    flow_json = json.dumps({"syntaxOk": True, "tree": serialize_node(tree)})
+except SyntaxError as exc:
+    flow_json = json.dumps({"syntaxOk": False, "error": f"{exc.msg} na linha {exc.lineno}"})
+`);
+  return JSON.parse(pyodide.globals.get('flow_json'));
 }
 
 async function run(pyodide, code, stdin) {
