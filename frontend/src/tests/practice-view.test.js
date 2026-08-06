@@ -4,6 +4,8 @@ import App from '../App.vue';
 import { createWorkerClient } from '../lib/pyodideWorkerClient.js';
 import CatalogView from '../views/CatalogView.vue';
 import PracticeView from '../views/PracticeView.vue';
+import MermaidChart from '../components/MermaidChart.vue';
+import StudentFlowPanel from '../components/StudentFlowPanel.vue';
 
 let mockApi;
 
@@ -262,6 +264,33 @@ describe('PracticeView', () => {
       pendingBlockIds: ['read'],
     });
     expect(wrapper.text()).toContain('Comece lendo a entrada.');
+  });
+
+  it('integrates the student flow panel while preserving the reference flow', async () => {
+    const api = {
+      getExercise: vi.fn(async () => exercise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+      generateStudentFlow: vi.fn(),
+    };
+    const workerClient = {
+      analyzeCode: vi.fn(async () => ({ syntaxOk: true, calls: [], astNodes: [], operators: [] })),
+      generateFlowTree: vi.fn(),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue('print(10)');
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="reference-flow"]').exists()).toBe(true);
+    expect(wrapper.findComponent(MermaidChart).props('code')).toBe(exercise.mermaid);
+    expect(wrapper.findComponent(StudentFlowPanel).props('studentCode')).toBe('print(10)');
   });
 
   it('shows analyzer errors without clearing the pending blocks', async () => {

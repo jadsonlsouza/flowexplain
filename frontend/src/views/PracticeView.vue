@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import MermaidChart from '../components/MermaidChart.vue';
 import PythonEditor from '../components/PythonEditor.vue';
+import StudentFlowPanel from '../components/StudentFlowPanel.vue';
 import { evaluateBlocks } from '../lib/liveValidator.js';
 import { createWorkerClient } from '../lib/pyodideWorkerClient.js';
 
@@ -154,13 +155,15 @@ onBeforeUnmount(() => {
         <strong>{{ completedCount }} de {{ totalBlocks }} blocos</strong>
       </div>
 
-      <MermaidChart
-        v-if="exercise"
-        :code="exercise.mermaid"
-        :completed-node-ids="validation.completedNodeIds"
-        :active-node-id="activeNode?.nodeId || ''"
-        @node-click="activeNode = $event"
-      />
+      <div data-testid="reference-flow">
+        <MermaidChart
+          v-if="exercise"
+          :code="exercise.mermaid"
+          :completed-node-ids="validation.completedNodeIds"
+          :active-node-id="activeNode?.nodeId || ''"
+          @node-click="activeNode = $event"
+        />
+      </div>
       <p v-if="validation.error" class="status status-error">{{ validation.error }}</p>
     </aside>
 
@@ -171,6 +174,14 @@ onBeforeUnmount(() => {
       </article>
 
       <PythonEditor v-model="studentCode" />
+
+      <StudentFlowPanel
+        v-if="exercise"
+        :api="api"
+        :exercise="exercise"
+        :student-code="studentCode"
+        :worker-client="worker"
+      />
 
       <div class="execution-grid">
         <label class="field">

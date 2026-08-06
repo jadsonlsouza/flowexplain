@@ -47,4 +47,8 @@ cd frontend && npm test -- --run && npm run build
 6. Volte ao catalogo.
 7. Abra o exercicio.
 8. Digite uma solucao Python.
-9. Rode exemplos, peca dicas e faca verificacao final.
+9. Consulte o fluxograma de referencia fixo na coluna esquerda; os blocos ficam verdes conforme a validacao ao vivo identifica etapas da solucao.
+10. Na analise do codigo, use `Gerar fluxo AST` para montar o fluxo estrutural do Python ou `Gerar fluxo abstrato` para solicitar uma representacao resumida.
+11. Os resultados ficam em cache durante a sessao, mesmo ao trocar de aba ou recolher o painel. Ao editar o codigo depois de gerar um resultado, ele recebe o aviso `Desatualizado`; gere novamente para atualiza-lo.
+12. Na aba Comparacao, `Correspondente` indica uma etapa alinhada ao gabarito, `Diferenca de caminho` indica ramificacoes ou ordem diferentes, `Ausente` indica uma etapa esperada que nao foi encontrada e `Extra informativo` indica uma etapa adicional do codigo do aluno.
+13. Rode exemplos, peca dicas e faca verificacao final.
