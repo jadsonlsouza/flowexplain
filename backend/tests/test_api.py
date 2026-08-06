@@ -402,6 +402,42 @@ def test_student_flow_endpoint_rejects_blank_code(assistant_client):
     assert response.status_code == 400
 
 
+def test_student_flow_endpoint_rejects_malformed_json_body(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+
+    response = assistant_client.post(
+        f"/api/exercises/{exercise_id}/student-flow",
+        data='{"studentCode":',
+        content_type="application/json",
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("payload", [[], "nota = input()", 42])
+def test_student_flow_endpoint_rejects_non_object_json_body(assistant_client, payload):
+    assistant_client.application.config["PROPAGATE_EXCEPTIONS"] = False
+    exercise_id = create_approved_exercise(assistant_client)
+
+    response = assistant_client.post(
+        f"/api/exercises/{exercise_id}/student-flow",
+        json=payload,
+    )
+
+    assert response.status_code == 422
+
+
+def test_student_flow_endpoint_rejects_non_string_student_code(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+
+    response = assistant_client.post(
+        f"/api/exercises/{exercise_id}/student-flow",
+        json={"studentCode": 42},
+    )
+
+    assert response.status_code == 422
+
+
 def test_student_flow_endpoint_rejects_syntax_errors(assistant_client):
     exercise_id = create_approved_exercise(assistant_client)
 

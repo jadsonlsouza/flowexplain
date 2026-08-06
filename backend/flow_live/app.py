@@ -159,9 +159,14 @@ def create_app(test_config=None):
         if exercise is None:
             return jsonify({"error": "Exercise not found."}), 404
 
-        payload = request.get_json(silent=True) or {}
-        student_code = clean(payload.get("studentCode"))
-        if not student_code:
+        payload = request.get_json(silent=True)
+        if not request.is_json or payload is None or not isinstance(payload, dict):
+            return jsonify({"error": "Request body must be a JSON object."}), 422
+
+        student_code = payload.get("studentCode", "")
+        if not isinstance(student_code, str):
+            return jsonify({"error": "studentCode must be a string."}), 422
+        if not student_code.strip():
             return jsonify({"error": "studentCode is required."}), 400
 
         try:
