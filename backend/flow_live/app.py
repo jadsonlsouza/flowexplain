@@ -176,13 +176,22 @@ def create_app(test_config=None):
 
         try:
             generated = assistant.generate_student_flow(exercise, student_code)
+            reference_mermaid_node_ids = extract_mermaid_node_ids(exercise["mermaid"])
+            reference_node_ids = {
+                str(block.get("mermaidNodeId"))
+                for block in exercise.get("blocks", [])
+                if block.get("mermaidNodeId")
+                and str(block.get("mermaidNodeId")) in reference_mermaid_node_ids
+            }
             flow = normalize_student_flow_payload(
                 generated,
-                extract_mermaid_node_ids(exercise["mermaid"]),
+                reference_node_ids,
                 reference_node_aliases={
                     str(block.get("id")): block.get("mermaidNodeId")
                     for block in exercise.get("blocks", [])
-                    if block.get("id") is not None and block.get("mermaidNodeId")
+                    if block.get("id") is not None
+                    and block.get("mermaidNodeId")
+                    and str(block.get("mermaidNodeId")) in reference_node_ids
                 },
             )
         except MissingAIConfiguration as exc:

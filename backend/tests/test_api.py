@@ -69,7 +69,7 @@ class FakeAssistant(FakeGenerator):
                 "matches": [
                     {"studentNodeId": "S2", "referenceNodeId": "B", "reason": "Ambos leem uma entrada."}
                 ],
-                "missingReferenceNodeIds": ["C"],
+                "missingReferenceNodeIds": [],
                 "extraStudentNodeIds": [],
                 "pathDifferences": [],
                 "summary": "O aluno ainda não calcula o dobro.",
@@ -90,6 +90,13 @@ class InvalidStudentFlowAssistant(FakeAssistant):
 class InvalidJsonStudentFlowAssistant(FakeAssistant):
     def generate_student_flow(self, exercise, student_code):
         raise json.JSONDecodeError("Expecting value", "not-json", 0)
+
+
+class TerminalReferenceStudentFlowAssistant(FakeAssistant):
+    def generate_student_flow(self, exercise, student_code):
+        payload = super().generate_student_flow(exercise, student_code)
+        payload["comparison"]["matches"][0]["referenceNodeId"] = "A"
+        return payload
 
 
 @pytest.fixture()
@@ -379,7 +386,7 @@ def test_student_flow_endpoint_returns_normalized_abstract_flow(assistant_client
 
     assert response.status_code == 200
     assert response.get_json()["flow"]["nodes"][0]["id"] == "S1"
-    assert response.get_json()["flow"]["comparison"]["missingReferenceNodeIds"] == ["C"]
+    assert response.get_json()["flow"]["comparison"]["missingReferenceNodeIds"] == []
 
 
 def test_student_flow_endpoint_maps_reference_block_ids_to_mermaid_node_ids(tmp_path):
@@ -407,6 +414,27 @@ def test_student_flow_endpoint_maps_reference_block_ids_to_mermaid_node_ids(tmp_
 
     assert response.status_code == 200
     assert response.get_json()["flow"]["comparison"]["matches"][0]["referenceNodeId"] == "B"
+
+
+def test_student_flow_endpoint_rejects_comparison_with_reference_terminal(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": TerminalReferenceStudentFlowAssistant(),
+        }
+    )
+    client = app.test_client()
+    exercise_id = create_approved_exercise(client)
+
+    response = client.post(
+        f"/api/exercises/{exercise_id}/student-flow",
+        json={"studentCode": "nota = input()"},
+    )
+
+    assert response.status_code == 422
+    assert "unknown reference node" in response.get_json()["error"]
 
 
 def test_student_flow_endpoint_returns_404_for_missing_exercise(assistant_client):

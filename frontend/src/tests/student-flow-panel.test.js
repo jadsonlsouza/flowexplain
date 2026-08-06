@@ -350,6 +350,7 @@ describe('StudentFlowPanel explicit generation', () => {
     await flushPromises();
 
     expect(wrapper.get('[data-testid="ast-error"]').text()).toContain('Erro de sintaxe na linha 2.');
+    expect(wrapper.get('[data-testid="ast-error"]').attributes('role')).toBe('alert');
     expect(wrapper.get('[data-testid="mermaid-chart"]').text()).toContain('Exibir saída');
 
     await wrapper.get('[data-testid="generate-abstract"]').trigger('click');
@@ -358,7 +359,33 @@ describe('StudentFlowPanel explicit generation', () => {
     await flushPromises();
 
     expect(wrapper.get('[data-testid="abstract-error"]').text()).toContain('Serviço abstrato indisponível.');
+    expect(wrapper.get('[data-testid="abstract-error"]').attributes('role')).toBe('alert');
     expect(wrapper.get('[data-testid="mermaid-chart"]').text()).toContain('Abstrato válido');
+  });
+
+  it('rejects blank AST generation before calling the worker', async () => {
+    const { workerClient, wrapper } = mountPanel({ props: { studentCode: '   \n' } });
+
+    await wrapper.get('[data-testid="generate-ast"]').trigger('click');
+
+    expect(workerClient.generateFlowTree).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="ast-error"]').text()).toBe('Digite um código Python antes de gerar o fluxo AST.');
+    expect(wrapper.get('[data-testid="ast-error"]').attributes('role')).toBe('alert');
+    expect(wrapper.get('[data-testid="generate-ast"]').text()).toBe('Gerar fluxo AST');
+  });
+
+  it('preserves the previous AST result when a blank regeneration is rejected', async () => {
+    const { workerClient, wrapper } = mountPanel();
+
+    await wrapper.get('[data-testid="generate-ast"]').trigger('click');
+    await flushPromises();
+    await wrapper.setProps({ studentCode: '   ' });
+    await wrapper.get('[data-testid="generate-ast"]').trigger('click');
+
+    expect(workerClient.generateFlowTree).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('[data-testid="mermaid-chart"]').text()).toContain('Exibir');
+    expect(wrapper.get('[data-testid="ast-error"]').attributes('role')).toBe('alert');
+    expect(wrapper.get('[data-testid="generate-ast"]').text()).toBe('Gerar novamente');
   });
 
   it('keeps AST and abstract requests independent when they overlap', async () => {

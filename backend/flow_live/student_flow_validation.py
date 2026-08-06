@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 
 from .validation import clean_mermaid_label, extract_mermaid_node_ids
 
@@ -42,7 +43,7 @@ HTML_PATTERN = re.compile(r"<\s*/?\s*[A-Za-z][^>]*>")
 MERMAID_NODE_SHAPE_PATTERN = r"(?:\s*(?:\(\[.*?\]\)|\[\/.*?\/\]|\[.*?\]|\{.*?\}|\(.*?\)))?"
 MERMAID_CONNECTION_PATTERN = re.compile(
     rf"(?P<from>[A-Za-z][\w-]*){MERMAID_NODE_SHAPE_PATTERN}\s*"
-    rf"(?:--\s*\"[^\"]*\"\s*-->|-->\|[^|]*\||-->)\s*"
+    rf"(?:--\s*\"(?P<quoted_label>[^\"]*)\"\s*-->|-->\|(?P<piped_label>[^|]*)\||-->)\s*"
     rf"(?P<to>[A-Za-z][\w-]*){MERMAID_NODE_SHAPE_PATTERN}"
 )
 
@@ -58,6 +59,7 @@ def normalize_student_flow_payload(data, reference_node_ids, reference_node_alia
     _validate_mermaid_node_ids(mermaid_node_ids, node_ids)
     _validate_mermaid_connection_endpoints(mermaid, mermaid_node_ids, node_ids)
     edges = _normalize_edges(data.get("edges"), node_ids)
+    _validate_edge_topology(mermaid, edges)
     comparison = _normalize_comparison(
         data.get("comparison"),
         node_ids,
@@ -142,6 +144,36 @@ def _extract_mermaid_connection_endpoint_ids(mermaid):
     return endpoints
 
 
+def _extract_mermaid_connections(mermaid):
+    connections = []
+    for line in mermaid.splitlines():
+        for match in MERMAID_CONNECTION_PATTERN.finditer(line):
+            label = match.group("quoted_label")
+            if label is None:
+                label = match.group("piped_label")
+            connections.append(
+                {
+                    "from": match.group("from"),
+                    "to": match.group("to"),
+                    "label": clean_mermaid_label(label),
+                }
+            )
+    return connections
+
+
+def _validate_edge_topology(mermaid, edges):
+    mermaid_topology = Counter(
+        (edge["from"], edge["to"], edge["label"])
+        for edge in _extract_mermaid_connections(mermaid)
+    )
+    structured_topology = Counter(
+        (edge["from"], edge["to"], edge["label"])
+        for edge in edges
+    )
+    if mermaid_topology != structured_topology:
+        raise StudentFlowPayloadError("mermaid and structured edge topology must match.")
+
+
 def _normalize_lines(value):
     if not isinstance(value, list):
         raise StudentFlowPayloadError("node lines must be a list.")
@@ -182,7 +214,7 @@ def _normalize_comparison(value, node_ids, reference_node_ids, reference_node_al
     reference_ids = {_normalize_node_id(node_id, "reference node id") for node_id in reference_node_ids}
     reference_aliases = _normalize_reference_aliases(reference_node_aliases, reference_ids)
 
-    return {
+    comparison = {
         "matches": _normalize_matches(value.get("matches"), node_ids, reference_ids, reference_aliases),
         "missingReferenceNodeIds": _normalize_reference_ids(
             value.get("missingReferenceNodeIds"),
@@ -198,6 +230,33 @@ def _normalize_comparison(value, node_ids, reference_node_ids, reference_node_al
         ),
         "summary": clean_mermaid_label(value.get("summary")),
     }
+    _validate_comparison_sets(comparison)
+    return comparison
+
+
+def _validate_comparison_sets(comparison):
+    matched_student_ids = [match["studentNodeId"] for match in comparison["matches"]]
+    matched_reference_ids = [match["referenceNodeId"] for match in comparison["matches"]]
+
+    if (
+        len(matched_student_ids) != len(set(matched_student_ids))
+        or len(matched_reference_ids) != len(set(matched_reference_ids))
+    ):
+        raise StudentFlowPayloadError("comparison matches must be one-to-one.")
+
+    missing_reference_ids = comparison["missingReferenceNodeIds"]
+    extra_student_ids = comparison["extraStudentNodeIds"]
+    if (
+        set(matched_reference_ids).intersection(missing_reference_ids)
+        or set(matched_student_ids).intersection(extra_student_ids)
+    ):
+        raise StudentFlowPayloadError("matched, missing, and extra comparison sets must be disjoint.")
+
+    if (
+        len(missing_reference_ids) != len(set(missing_reference_ids))
+        or len(extra_student_ids) != len(set(extra_student_ids))
+    ):
+        raise StudentFlowPayloadError("missing and extra comparison ids must be unique.")
 
 
 def _normalize_matches(value, node_ids, reference_ids, reference_aliases):

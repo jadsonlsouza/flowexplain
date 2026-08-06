@@ -80,17 +80,23 @@ export function buildStudentFlow(tree) {
     }
 
     if (type === 'FunctionDef') {
-      const id = addNode('process', `Definir função ${fields.name || 'função'}`, statement, [
+      const functionName = fields.name || 'função';
+      const id = addNode('process', `Definir função ${functionName}`, statement, [
         { type: 'ast_node', node: 'FunctionDef' },
       ]);
       const body = buildBlock(fields.body || []);
+      const functionEnd = addNode('end', `Fim da função ${functionName}`);
       if (body.entry) {
-        addEdge(id, body.entry);
+        addEdge(id, body.entry, 'Corpo');
+        body.exits.forEach(({ from, label }) => addEdge(from, functionEnd, label));
+        body.terminations.forEach((from) => addEdge(from, functionEnd));
+      } else {
+        addEdge(id, functionEnd, 'Corpo');
       }
       return {
         entry: id,
-        exits: body.entry ? body.exits : [{ from: id, label: '' }],
-        terminations: body.terminations,
+        exits: [{ from: id, label: '' }],
+        terminations: [],
       };
     }
 
@@ -200,6 +206,21 @@ function assignmentStep(statement) {
   const evidence = [{ type: 'assignment' }];
   if (statement.type === 'AugAssign') {
     evidence.push({ type: 'accumulation' });
+    const symbol = augmentedAssignmentSymbol(fields.op);
+    if (symbol) {
+      evidence.push({ type: 'operator', name: symbol });
+    }
+  } else if (fields.value?.type === 'BinOp') {
+    const symbol = operatorSymbol(fieldsOf(fields.value).op);
+    if (symbol) {
+      evidence.push({ type: 'operator', name: symbol });
+    }
+    if (expressionContainsName(fields.value, target)) {
+      evidence.push({ type: 'accumulation' });
+      if (symbol === '+') {
+        evidence.push({ type: 'operator', name: '+=' });
+      }
+    }
   }
   if (callName) {
     evidence.push({ type: 'call', name: callName });
@@ -219,10 +240,14 @@ function expressionStep(value) {
   }
 
   if (callName === 'print') {
+    const output = outputIdentity(value);
     return {
       kind: 'output',
-      label: 'Exibir saída',
-      evidence: [{ type: 'call', name: 'print' }],
+      label: output.label ? `Exibir mensagem: ${output.label}` : 'Exibir saída',
+      evidence: [
+        { type: 'call', name: 'print' },
+        ...(output.value ? [{ type: 'output_text', value: output.value }] : []),
+      ],
     };
   }
 
@@ -272,6 +297,60 @@ function containsCall(value, name) {
     return true;
   }
   return Object.values(fieldsOf(value)).some((child) => containsCall(child, name));
+}
+
+function expressionContainsName(value, name) {
+  if (Array.isArray(value)) {
+    return value.some((item) => expressionContainsName(item, name));
+  }
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  if (value.type === 'Name' && fieldsOf(value).id === name) {
+    return true;
+  }
+  return Object.values(fieldsOf(value)).some((child) => expressionContainsName(child, name));
+}
+
+function augmentedAssignmentSymbol(operator) {
+  const symbol = operatorSymbol(operator);
+  return symbol ? `${symbol}=` : '';
+}
+
+function outputIdentity(call) {
+  const args = fieldsOf(call).args || [];
+  const textParts = args
+    .map(outputTextPart)
+    .filter(Boolean);
+  const label = textParts.join(' ').trim();
+  return {
+    label,
+    value: normalizeIdentity(label),
+  };
+}
+
+function outputTextPart(argument) {
+  const fields = fieldsOf(argument);
+  if (argument?.type === 'Constant' && ['string', 'number'].includes(typeof fields.value)) {
+    return String(fields.value);
+  }
+  if (argument?.type === 'JoinedStr') {
+    return (fields.values || [])
+      .filter((value) => value?.type === 'Constant')
+      .map((value) => String(fieldsOf(value).value || ''))
+      .join(' ')
+      .trim();
+  }
+  return '';
+}
+
+function normalizeIdentity(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
 function expressionToLabel(node) {

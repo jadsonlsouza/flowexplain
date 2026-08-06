@@ -7,7 +7,7 @@ const compatibleKinds = {
   loop: 'decision',
 };
 
-export function compareStudentFlow(studentFlow = {}, referenceBlocks = []) {
+export function compareStudentFlow(studentFlow = {}, referenceBlocks = [], referenceMermaid = '') {
   const studentNodes = Array.isArray(studentFlow?.nodes)
     ? studentFlow.nodes.filter((node) => !terminalKinds.has(normalizeKind(node?.kind)))
     : [];
@@ -46,6 +46,7 @@ export function compareStudentFlow(studentFlow = {}, referenceBlocks = []) {
   const pathDifferences = [
     ...findOrderDifferences(matches, studentNodes),
     ...findDecisionPathDifferences(matches, blocks, studentNodes, studentFlow?.edges),
+    ...findMatchedEdgeDifferences(matches, blocks, studentFlow?.edges, referenceMermaid),
   ];
 
   return {
@@ -68,8 +69,18 @@ function compareCandidates(left, right, block, referenceIndex) {
 function candidateScore(candidate, block, referenceIndex) {
   const kindScore = kindsMatch(candidate.node.kind, block.kind) ? 100 : 0;
   const labelScore = sharedLabelTokens(candidate.node.label, block.label) * 10;
+  const outputScore = outputIdentityScore(candidate.node, block);
   const orderScore = Math.max(0, 9 - Math.abs(candidate.studentIndex - referenceIndex));
-  return kindScore + labelScore + orderScore;
+  return kindScore + labelScore + outputScore + orderScore;
+}
+
+function outputIdentityScore(node, block) {
+  const identities = (Array.isArray(node?.evidence) ? node.evidence : [])
+    .filter((item) => item?.type === 'output_text')
+    .map((item) => normalizeText(item.value).trim())
+    .filter(Boolean);
+  const blockLabel = normalizeText(block?.label);
+  return identities.some((identity) => blockLabel.includes(identity)) ? 80 : 0;
 }
 
 function matchingEvidenceCount(node, block) {
@@ -164,6 +175,64 @@ function findDecisionPathDifferences(matches, blocks, studentNodes, edges) {
       referenceNodeId: block.mermaidNodeId,
       missingLabels,
     }];
+  });
+}
+
+function findMatchedEdgeDifferences(matches, blocks, studentEdges, referenceMermaid) {
+  if (!String(referenceMermaid || '').trim()) {
+    return [];
+  }
+
+  const blockIds = new Set(blocks.map(({ mermaidNodeId }) => mermaidNodeId));
+  const studentIdByReferenceId = new Map(matches.map((match) => [
+    match.referenceNodeId,
+    match.studentNodeId,
+  ]));
+  const normalizedStudentEdges = (Array.isArray(studentEdges) ? studentEdges : []).map(normalizeEdge);
+
+  return parseMermaidEdges(referenceMermaid)
+    .filter((edge) => blockIds.has(edge.from) && blockIds.has(edge.to))
+    .filter((edge) => studentIdByReferenceId.has(edge.from) && studentIdByReferenceId.has(edge.to))
+    .filter((edge) => {
+      const expectedFrom = studentIdByReferenceId.get(edge.from);
+      const expectedTo = studentIdByReferenceId.get(edge.to);
+      return !normalizedStudentEdges.some((studentEdge) => (
+        studentEdge.from === expectedFrom
+        && studentEdge.to === expectedTo
+        && studentEdge.normalizedLabel === normalizeText(edge.label)
+      ));
+    })
+    .map((edge) => ({
+      type: 'edge',
+      label: edge.label,
+      referenceFrom: edge.from,
+      referenceTo: edge.to,
+      studentFrom: studentIdByReferenceId.get(edge.from),
+      studentTo: studentIdByReferenceId.get(edge.to),
+    }));
+}
+
+function normalizeEdge(edge) {
+  return {
+    from: String(edge?.from || ''),
+    to: String(edge?.to || ''),
+    normalizedLabel: normalizeText(edge?.label),
+  };
+}
+
+function parseMermaidEdges(mermaid) {
+  const nodeShape = String.raw`(?:\s*(?:\(\[.*?\]\)|\[\/.*?\/\]|\[.*?\]|\{.*?\}|\(.*?\)))?`;
+  const pattern = new RegExp(
+    String.raw`^\s*([A-Za-z][\w-]*)${nodeShape}\s*(?:--\s*"([^"]*)"\s*-->|-->\|([^|]*)\||-->)\s*([A-Za-z][\w-]*)${nodeShape}\s*$`,
+  );
+
+  return String(mermaid || '').split('\n').flatMap((line) => {
+    const match = line.match(pattern);
+    return match ? [{
+      from: match[1],
+      to: match[4],
+      label: match[2] ?? match[3] ?? '',
+    }] : [];
   });
 }
 

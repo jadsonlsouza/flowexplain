@@ -242,4 +242,143 @@ describe('compareStudentFlow', () => {
     }]);
     expect(comparison.extraStudentNodeIds).toEqual(['S3']);
   });
+
+  it('matches augmented assignment rubrics through explicit operator evidence', () => {
+    const flow = buildStudentFlow(astNode('Module', {
+      body: [astNode('AugAssign', {
+        target: astNode('Name', { id: 'total' }, 1),
+        op: astNode('Add'),
+        value: astNode('Name', { id: 'valor' }, 1),
+      }, 1)],
+    }));
+
+    const comparison = compareStudentFlow(flow, [{
+      mermaidNodeId: 'B',
+      label: 'Acumular valor',
+      kind: 'process',
+      rubric: { acceptedEvidence: [{ type: 'operator', name: '+=' }] },
+    }]);
+
+    expect(comparison.matches).toHaveLength(1);
+    expect(comparison.missingReferenceNodeIds).toEqual([]);
+  });
+
+  it('matches self-referential assignments through accumulation evidence', () => {
+    const flow = buildStudentFlow(astNode('Module', {
+      body: [astNode('Assign', {
+        targets: [astNode('Name', { id: 'total' }, 1)],
+        value: astNode('BinOp', {
+          left: astNode('Name', { id: 'total' }, 1),
+          op: astNode('Add'),
+          right: astNode('Name', { id: 'valor' }, 1),
+        }, 1),
+      }, 1)],
+    }));
+
+    const comparison = compareStudentFlow(flow, [{
+      mermaidNodeId: 'B',
+      label: 'Acumular valor',
+      kind: 'process',
+      rubric: { acceptedEvidence: [{ type: 'accumulation' }] },
+    }]);
+
+    expect(comparison.matches).toHaveLength(1);
+    expect(comparison.missingReferenceNodeIds).toEqual([]);
+  });
+
+  it('distinguishes repeated print steps by their pedagogical output identity', () => {
+    const flow = buildStudentFlow(astNode('Module', {
+      body: [
+        astNode('Expr', { value: astNode('Call', {
+          func: astNode('Name', { id: 'print' }),
+          args: [astNode('Constant', { value: 'Reprovado' })],
+          keywords: [],
+        }) }),
+        astNode('Expr', { value: astNode('Call', {
+          func: astNode('Name', { id: 'print' }),
+          args: [astNode('Constant', { value: 'Aprovado' })],
+          keywords: [],
+        }) }),
+      ],
+    }));
+    const blocks = [
+      {
+        mermaidNodeId: 'B',
+        label: 'Exibir Aprovado',
+        kind: 'output',
+        rubric: { acceptedEvidence: [{ type: 'call', name: 'print' }] },
+      },
+      {
+        mermaidNodeId: 'C',
+        label: 'Exibir Reprovado',
+        kind: 'output',
+        rubric: { acceptedEvidence: [{ type: 'call', name: 'print' }] },
+      },
+    ];
+
+    const comparison = compareStudentFlow(flow, blocks);
+
+    expect(comparison.matches).toEqual([
+      expect.objectContaining({ referenceNodeId: 'B', studentNodeId: 'S3' }),
+      expect.objectContaining({ referenceNodeId: 'C', studentNodeId: 'S2' }),
+    ]);
+  });
+
+  it('reports swapped decision destinations even when every step has a match', () => {
+    const flow = buildStudentFlow(astNode('Module', {
+      body: [astNode('If', {
+        test: astNode('Compare', {
+          left: astNode('Name', { id: 'nota' }),
+          ops: [astNode('GtE')],
+          comparators: [astNode('Constant', { value: 7 })],
+        }),
+        body: [astNode('Expr', { value: astNode('Call', {
+          func: astNode('Name', { id: 'print' }),
+          args: [astNode('Constant', { value: 'Reprovado' })],
+          keywords: [],
+        }) })],
+        orelse: [astNode('Expr', { value: astNode('Call', {
+          func: astNode('Name', { id: 'print' }),
+          args: [astNode('Constant', { value: 'Aprovado' })],
+          keywords: [],
+        }) })],
+      })],
+    }));
+    const blocks = [
+      {
+        mermaidNodeId: 'B',
+        label: 'Nota suficiente?',
+        kind: 'condition',
+        rubric: { acceptedEvidence: [{ type: 'comparison', name: '>=' }] },
+      },
+      {
+        mermaidNodeId: 'C',
+        label: 'Exibir Aprovado',
+        kind: 'output',
+        rubric: { acceptedEvidence: [{ type: 'call', name: 'print' }] },
+      },
+      {
+        mermaidNodeId: 'D',
+        label: 'Exibir Reprovado',
+        kind: 'output',
+        rubric: { acceptedEvidence: [{ type: 'call', name: 'print' }] },
+      },
+    ];
+    const referenceMermaid = [
+      'flowchart TD',
+      'B{"Nota suficiente?"}',
+      'C[/"Exibir Aprovado"/]',
+      'D[/"Exibir Reprovado"/]',
+      'B -- "Sim" --> C',
+      'B -- "Não" --> D',
+    ].join('\n');
+
+    const comparison = compareStudentFlow(flow, blocks, referenceMermaid);
+
+    expect(comparison.matches).toHaveLength(3);
+    expect(comparison.pathDifferences).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'edge', label: 'Sim', referenceFrom: 'B', referenceTo: 'C' }),
+      expect.objectContaining({ type: 'edge', label: 'Não', referenceFrom: 'B', referenceTo: 'D' }),
+    ]));
+  });
 });

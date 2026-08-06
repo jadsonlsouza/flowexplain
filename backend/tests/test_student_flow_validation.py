@@ -195,3 +195,47 @@ def test_normalize_student_flow_payload_rejects_non_positive_lines():
 
     with pytest.raises(StudentFlowPayloadError, match="positive integer"):
         normalize_student_flow_payload(payload, {"B", "C"})
+
+
+@pytest.mark.parametrize(
+    "student_node_id,reference_node_id",
+    [("S2", "C"), ("S3", "B")],
+)
+def test_normalize_student_flow_payload_rejects_non_one_to_one_matches(
+    student_node_id, reference_node_id
+):
+    payload = valid_payload()
+    payload["comparison"]["matches"].append(
+        {
+            "studentNodeId": student_node_id,
+            "referenceNodeId": reference_node_id,
+            "reason": "Correspondência duplicada.",
+        }
+    )
+
+    with pytest.raises(StudentFlowPayloadError, match="one-to-one"):
+        normalize_student_flow_payload(payload, {"B", "C"})
+
+
+def test_normalize_student_flow_payload_rejects_overlapping_comparison_sets():
+    payload = valid_payload()
+    payload["comparison"]["missingReferenceNodeIds"] = ["B"]
+    payload["comparison"]["extraStudentNodeIds"] = ["S2"]
+
+    with pytest.raises(StudentFlowPayloadError, match="disjoint"):
+        normalize_student_flow_payload(payload, {"B", "C"})
+
+
+@pytest.mark.parametrize(
+    "edge_update",
+    [
+        {"from": "S2", "to": "S4", "label": ""},
+        {"from": "S2", "to": "S3", "label": "Sim"},
+    ],
+)
+def test_normalize_student_flow_payload_rejects_mermaid_edge_topology_mismatch(edge_update):
+    payload = valid_payload()
+    payload["edges"][1] = edge_update
+
+    with pytest.raises(StudentFlowPayloadError, match="topology"):
+        normalize_student_flow_payload(payload, {"B", "C"})

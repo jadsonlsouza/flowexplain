@@ -53,7 +53,11 @@ const tabpanelIds = {
 const comparisonResult = computed(() => {
   if (comparisonMode.value === 'ast') {
     return astResult.value
-      ? compareStudentFlow(astResult.value.flow, props.exercise.blocks || [])
+      ? compareStudentFlow(
+        astResult.value.flow,
+        props.exercise.blocks || [],
+        props.exercise.mermaid || '',
+      )
       : null;
   }
   return abstractResult.value?.flow?.comparison || null;
@@ -81,6 +85,10 @@ function pathDifferenceLabel(difference) {
   }
   if (difference.type === 'decision-path') {
     return `Caminho incompleto em ${studentLabel(difference.studentNodeId)}: faltam ${(difference.missingLabels || []).join(' e ')}.`;
+  }
+  if (difference.type === 'edge') {
+    const pathLabel = difference.label ? ` "${difference.label}"` : '';
+    return `O caminho${pathLabel} entre ${referenceLabel(difference.referenceFrom)} e ${referenceLabel(difference.referenceTo)} está diferente.`;
   }
   return `Diferença de caminho em ${studentLabel(difference.studentNodeId)}.`;
 }
@@ -113,8 +121,15 @@ async function generateAst() {
   const requestId = astRequestId + 1;
   const sourceCode = props.studentCode;
   astRequestId = requestId;
-  astLoading.value = true;
   astError.value = '';
+
+  if (!sourceCode.trim()) {
+    astLoading.value = false;
+    astError.value = 'Digite um código Python antes de gerar o fluxo AST.';
+    return;
+  }
+
+  astLoading.value = true;
 
   try {
     const result = await props.workerClient.generateFlowTree(sourceCode);
@@ -272,7 +287,7 @@ async function generateAbstract() {
         <div v-if="astResult" class="student-flow-panel__result-heading">
           <span v-if="astResult.sourceCode !== studentCode" data-testid="stale-result">Desatualizado</span>
         </div>
-        <p v-if="astError" data-testid="ast-error" class="status status-error">{{ astError }}</p>
+        <p v-if="astError" data-testid="ast-error" class="status status-error" role="alert">{{ astError }}</p>
         <MermaidChart v-if="astResult" :code="astResult.flow.mermaid" />
         <p v-else>{{ astLoading ? 'Gerando fluxo AST...' : 'Gere o fluxo AST para visualizar a análise.' }}</p>
       </div>
@@ -285,7 +300,7 @@ async function generateAbstract() {
         <div v-if="abstractResult" class="student-flow-panel__result-heading">
           <span v-if="abstractResult.sourceCode !== studentCode" data-testid="stale-result">Desatualizado</span>
         </div>
-        <p v-if="abstractError" data-testid="abstract-error" class="status status-error">{{ abstractError }}</p>
+        <p v-if="abstractError" data-testid="abstract-error" class="status status-error" role="alert">{{ abstractError }}</p>
         <MermaidChart v-if="abstractResult" :code="abstractResult.flow.mermaid" />
         <p v-else>{{ abstractLoading ? 'Gerando fluxo abstrato...' : 'Gere o fluxo abstrato para visualizar a análise.' }}</p>
       </div>

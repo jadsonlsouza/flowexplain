@@ -137,8 +137,14 @@ describe('buildStudentFlow', () => {
       functionNode('dobrar', [returnNode(nameNode('valor', 2), 2)], 1),
     ]));
 
-    expect(flow.nodes.map(({ kind }) => kind)).toEqual(['start', 'process', 'process', 'end']);
-    expect(flow.nodes.map(({ label }) => label)).toEqual(['Início', 'Definir função dobrar', 'Retornar valor', 'Fim']);
+    expect(flow.nodes.map(({ kind }) => kind)).toEqual(['start', 'process', 'process', 'end', 'end']);
+    expect(flow.nodes.map(({ label }) => label)).toEqual([
+      'Início',
+      'Definir função dobrar',
+      'Retornar valor',
+      'Fim da função dobrar',
+      'Fim',
+    ]);
     expect(flow.nodes[1].lines).toEqual([1]);
     expect(flow.nodes[2].lines).toEqual([2]);
     expect(flow.comparison).toEqual({
@@ -148,6 +154,24 @@ describe('buildStudentFlow', () => {
       pathDifferences: [],
       summary: '',
     });
+  });
+
+  it('keeps statements after a returning function definition reachable', () => {
+    const flow = buildStudentFlow(moduleNode([
+      functionNode('buscar', [returnNode(nameNode('valor', 2), 2)], 1),
+      printNode('Resultado', 4),
+    ]));
+    const functionNodeId = flow.nodes.find(({ label }) => label === 'Definir função buscar').id;
+    const returnNodeId = flow.nodes.find(({ label }) => label === 'Retornar valor').id;
+    const functionEndId = flow.nodes.find(({ label }) => label === 'Fim da função buscar').id;
+    const printNodeId = flow.nodes.find(({ label }) => label === 'Exibir mensagem: Resultado').id;
+    const programEndId = flow.nodes.find(({ label }) => label === 'Fim').id;
+
+    expect(flow.edges).toEqual(expect.arrayContaining([
+      { from: functionNodeId, to: printNodeId, label: '' },
+      { from: returnNodeId, to: functionEndId, label: '' },
+    ]));
+    expect(flow.edges).not.toContainEqual({ from: returnNodeId, to: programEndId, label: '' });
   });
 
   it('models while loops and append calls as accumulation steps', () => {
@@ -176,7 +200,38 @@ describe('buildStudentFlow', () => {
     expect(flow.nodes[2].evidence).toEqual([
       { type: 'assignment' },
       { type: 'accumulation' },
+      { type: 'operator', name: '+=' },
     ]);
+  });
+
+  it('recognizes self-referential arithmetic assignments as accumulation', () => {
+    const flow = buildStudentFlow(moduleNode([
+      assignNode('total', node('BinOp', {
+        left: nameNode('total', 1),
+        op: node('Add'),
+        right: nameNode('valor', 1),
+      }, 1), 1),
+    ]));
+
+    expect(flow.nodes[1].evidence).toEqual(expect.arrayContaining([
+      { type: 'assignment' },
+      { type: 'accumulation' },
+      { type: 'operator', name: '+' },
+    ]));
+  });
+
+  it('retains pedagogical output identity without exposing print syntax', () => {
+    const flow = buildStudentFlow(moduleNode([
+      printNode('Aprovado', 1),
+      printNode('Reprovado', 2),
+    ]));
+
+    expect(flow.nodes.slice(1, 3).map(({ label }) => label)).toEqual([
+      'Exibir mensagem: Aprovado',
+      'Exibir mensagem: Reprovado',
+    ]);
+    expect(flow.nodes[1].evidence).toContainEqual({ type: 'output_text', value: 'aprovado' });
+    expect(flow.mermaid).not.toContain('print(');
   });
 
   it('escapes labels before placing them in Mermaid syntax', () => {
@@ -224,15 +279,15 @@ describe('buildStudentFlow', () => {
         printNode('Depois', 6),
       ], 1),
     ]));
-    const endId = flow.nodes.find(({ kind }) => kind === 'end').id;
+    const functionEndId = flow.nodes.find(({ label }) => label === 'Fim da função avaliar').id;
     const returnedIds = flow.nodes
       .filter(({ label }) => label === 'Retornar nota' || label === 'Retornar item')
       .map(({ id }) => id);
 
     expect(returnedIds).toHaveLength(2);
     expect(flow.edges.filter(({ from }) => returnedIds.includes(from))).toEqual([
-      { from: returnedIds[0], to: endId, label: '' },
-      { from: returnedIds[1], to: endId, label: '' },
+      { from: returnedIds[0], to: functionEndId, label: '' },
+      { from: returnedIds[1], to: functionEndId, label: '' },
     ]);
   });
 });
