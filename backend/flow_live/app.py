@@ -1,3 +1,4 @@
+import ast
 import json
 import os
 from pathlib import Path
@@ -7,11 +8,13 @@ from flask import Flask, jsonify, request
 try:
     from .ai import MissingAIConfiguration, OpenAIAssistantService
     from .storage import ExerciseStore
-    from .validation import GeneratedPayloadError, normalize_generated_payload
+    from .student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
+    from .validation import GeneratedPayloadError, extract_mermaid_node_ids, normalize_generated_payload
 except ImportError:  # pragma: no cover - supports `python backend/flow_live/app.py`
     from flow_live.ai import MissingAIConfiguration, OpenAIAssistantService
     from flow_live.storage import ExerciseStore
-    from flow_live.validation import GeneratedPayloadError, normalize_generated_payload
+    from flow_live.student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
+    from flow_live.validation import GeneratedPayloadError, extract_mermaid_node_ids, normalize_generated_payload
 
 try:
     from dotenv import load_dotenv
@@ -149,6 +152,37 @@ def create_app(test_config=None):
         if exercise is None:
             return jsonify({"error": "Exercise not found."}), 404
         return jsonify({"exercise": exercise})
+
+    @app.post("/api/exercises/<exercise_id>/student-flow")
+    def generate_student_flow(exercise_id):
+        exercise = store.get_exercise(exercise_id)
+        if exercise is None:
+            return jsonify({"error": "Exercise not found."}), 404
+
+        payload = request.get_json(silent=True) or {}
+        student_code = clean(payload.get("studentCode"))
+        if not student_code:
+            return jsonify({"error": "studentCode is required."}), 400
+
+        try:
+            ast.parse(student_code)
+        except SyntaxError as exc:
+            return jsonify({"error": str(exc)}), 422
+
+        try:
+            generated = assistant.generate_student_flow(exercise, student_code)
+            flow = normalize_student_flow_payload(
+                generated,
+                extract_mermaid_node_ids(exercise["mermaid"]),
+            )
+        except MissingAIConfiguration as exc:
+            return jsonify({"error": str(exc)}), 503
+        except json.JSONDecodeError:
+            return jsonify({"error": "AI response was not valid JSON."}), 422
+        except StudentFlowPayloadError as exc:
+            return jsonify({"error": str(exc)}), 422
+
+        return jsonify({"flow": flow})
 
     @app.post("/api/exercises/<exercise_id>/hint")
     def create_hint(exercise_id):

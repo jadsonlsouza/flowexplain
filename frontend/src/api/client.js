@@ -55,6 +55,14 @@ export class ApiClient {
     });
   }
 
+  async generateStudentFlow(exerciseId, payload) {
+    const data = await this.request(`/api/exercises/${encodeURIComponent(exerciseId)}/student-flow`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return data.flow;
+  }
+
   async request(path, options = {}) {
     const response = await fetch(`${this.baseUrl}${path}`, {
       ...options,

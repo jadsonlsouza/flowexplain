@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from flow_live.ai import MissingAIConfiguration
 from flow_live.app import create_app
 
 
@@ -38,6 +39,57 @@ class FakeAssistant(FakeGenerator):
 
     def create_final_review(self, exercise, student_code, run_result):
         return "Sua solução está no caminho certo, mas confira a saída esperada."
+
+    def generate_student_flow(self, exercise, student_code):
+        return {
+            "mermaid": (
+                'flowchart TD\n'
+                'S1(["Início"])\n'
+                'S2[/"Ler nota"/]\n'
+                'S3(["Fim"])\n'
+                'S1 --> S2\n'
+                'S2 --> S3'
+            ),
+            "nodes": [
+                {"id": "S1", "label": "Início", "kind": "start", "lines": [], "evidence": []},
+                {
+                    "id": "S2",
+                    "label": "Ler nota",
+                    "kind": "input",
+                    "lines": [1],
+                    "evidence": [{"type": "call", "name": "input"}],
+                },
+                {"id": "S3", "label": "Fim", "kind": "end", "lines": [], "evidence": []},
+            ],
+            "edges": [
+                {"from": "S1", "to": "S2", "label": ""},
+                {"from": "S2", "to": "S3", "label": ""},
+            ],
+            "comparison": {
+                "matches": [
+                    {"studentNodeId": "S2", "referenceNodeId": "B", "reason": "Ambos leem uma entrada."}
+                ],
+                "missingReferenceNodeIds": ["C"],
+                "extraStudentNodeIds": [],
+                "pathDifferences": [],
+                "summary": "O aluno ainda não calcula o dobro.",
+            },
+        }
+
+
+class MissingAIStudentFlowAssistant(FakeAssistant):
+    def generate_student_flow(self, exercise, student_code):
+        raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+
+
+class InvalidStudentFlowAssistant(FakeAssistant):
+    def generate_student_flow(self, exercise, student_code):
+        return {"mermaid": "not a flowchart"}
+
+
+class InvalidJsonStudentFlowAssistant(FakeAssistant):
+    def generate_student_flow(self, exercise, student_code):
+        raise json.JSONDecodeError("Expecting value", "not-json", 0)
 
 
 @pytest.fixture()
@@ -315,3 +367,88 @@ def test_final_review_endpoint_returns_feedback(assistant_client):
 
     assert response.status_code == 200
     assert "caminho certo" in response.get_json()["feedback"]
+
+
+def test_student_flow_endpoint_returns_normalized_abstract_flow(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+
+    response = assistant_client.post(
+        f"/api/exercises/{exercise_id}/student-flow",
+        json={"studentCode": "nota = input()"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["flow"]["nodes"][0]["id"] == "S1"
+    assert response.get_json()["flow"]["comparison"]["missingReferenceNodeIds"] == ["C"]
+
+
+def test_student_flow_endpoint_returns_404_for_missing_exercise(assistant_client):
+    response = assistant_client.post(
+        "/api/exercises/missing/student-flow",
+        json={"studentCode": "nota = input()"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_student_flow_endpoint_rejects_blank_code(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+
+    response = assistant_client.post(
+        f"/api/exercises/{exercise_id}/student-flow",
+        json={"studentCode": "   "},
+    )
+
+    assert response.status_code == 400
+
+
+def test_student_flow_endpoint_rejects_syntax_errors(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+
+    response = assistant_client.post(
+        f"/api/exercises/{exercise_id}/student-flow",
+        json={"studentCode": "if nota"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_student_flow_endpoint_returns_503_when_ai_is_unconfigured(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": MissingAIStudentFlowAssistant(),
+        }
+    )
+    client = app.test_client()
+    exercise_id = create_approved_exercise(client)
+
+    response = client.post(
+        f"/api/exercises/{exercise_id}/student-flow",
+        json={"studentCode": "nota = input()"},
+    )
+
+    assert response.status_code == 503
+
+
+@pytest.mark.parametrize("assistant", [InvalidStudentFlowAssistant(), InvalidJsonStudentFlowAssistant()])
+def test_student_flow_endpoint_rejects_invalid_generated_payload(tmp_path, assistant):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": assistant,
+        }
+    )
+    client = app.test_client()
+    exercise_id = create_approved_exercise(client)
+
+    response = client.post(
+        f"/api/exercises/{exercise_id}/student-flow",
+        json={"studentCode": "nota = input()"},
+    )
+
+    assert response.status_code == 422

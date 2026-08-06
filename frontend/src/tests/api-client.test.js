@@ -31,4 +31,20 @@ describe('ApiClient', () => {
 
     await expect(client.listSubjects()).rejects.toThrow('Falha controlada');
   });
+
+  it('requests an abstract student flow for the current code', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ flow: { nodes: [{ id: 'S1' }] } }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    const flow = await client.generateStudentFlow('e 1', { studentCode: 'print(1)' });
+
+    expect(flow).toEqual({ nodes: [{ id: 'S1' }] });
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:4000/api/exercises/e%201/student-flow',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ studentCode: 'print(1)' }) }),
+    );
+  });
 });
