@@ -14,6 +14,11 @@ const callNode = (name, lineno) => node('Call', {
   args: [],
   keywords: [],
 }, lineno);
+const callWithArgsNode = (name, args, lineno) => node('Call', {
+  func: nameNode(name, lineno),
+  args,
+  keywords: [],
+}, lineno);
 const binOpNode = (name, operator, lineno) => node('BinOp', {
   left: nameNode(name, lineno),
   op: node(operator),
@@ -165,5 +170,41 @@ describe('buildStudentFlow', () => {
       lines: [1],
       evidence: [{ type: 'call', name: 'calcular' }],
     });
+  });
+
+  it('recognizes input nested inside a conversion assignment', () => {
+    const flow = buildStudentFlow(moduleNode([
+      assignNode('nota', callWithArgsNode('int', [callNode('input', 1)], 1), 1),
+    ]));
+
+    expect(flow.nodes[1]).toMatchObject({
+      kind: 'input',
+      label: 'Ler entrada em nota',
+      lines: [1],
+    });
+    expect(flow.nodes[1].evidence).toEqual(expect.arrayContaining([
+      { type: 'call', name: 'input' },
+      { type: 'assignment' },
+    ]));
+  });
+
+  it('ends return paths before following statements or loop backs', () => {
+    const flow = buildStudentFlow(moduleNode([
+      functionNode('avaliar', [
+        ifNode(compareNode('nota', 'GtE', 1), [returnNode(nameNode('nota', 2), 2)], [printNode('Continuar', 3)], 1),
+        forNode('item', callNode('range', 4), [returnNode(nameNode('item', 5), 5)], 4),
+        printNode('Depois', 6),
+      ], 1),
+    ]));
+    const endId = flow.nodes.find(({ kind }) => kind === 'end').id;
+    const returnedIds = flow.nodes
+      .filter(({ label }) => label === 'Retornar nota' || label === 'Retornar item')
+      .map(({ id }) => id);
+
+    expect(returnedIds).toHaveLength(2);
+    expect(flow.edges.filter(({ from }) => returnedIds.includes(from))).toEqual([
+      { from: returnedIds[0], to: endId, label: '' },
+      { from: returnedIds[1], to: endId, label: '' },
+    ]);
   });
 });

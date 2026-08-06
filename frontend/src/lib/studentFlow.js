@@ -41,6 +41,7 @@ export function buildStudentFlow(tree) {
   const buildBlock = (statements = []) => {
     let entry = '';
     let exits = [];
+    const terminations = [];
 
     for (const statement of statements) {
       const step = buildStatement(statement);
@@ -53,9 +54,10 @@ export function buildStudentFlow(tree) {
       }
       exits.forEach(({ from, label }) => addEdge(from, step.entry, label));
       exits = step.exits;
+      terminations.push(...step.terminations);
     }
 
-    return { entry, exits };
+    return { entry, exits, terminations };
   };
 
   const buildStatement = (statement) => {
@@ -71,11 +73,10 @@ export function buildStudentFlow(tree) {
     }
 
     if (type === 'Return') {
-      return simpleStep({
-        kind: 'process',
-        label: `Retornar ${expressionToLabel(fields.value) || 'valor'}`,
-        evidence: [{ type: 'ast_node', node: 'Return' }],
-      }, statement);
+      const id = addNode('process', `Retornar ${expressionToLabel(fields.value) || 'valor'}`, statement, [
+        { type: 'ast_node', node: 'Return' },
+      ]);
+      return { entry: id, exits: [], terminations: [id] };
     }
 
     if (type === 'FunctionDef') {
@@ -86,7 +87,11 @@ export function buildStudentFlow(tree) {
       if (body.entry) {
         addEdge(id, body.entry);
       }
-      return { entry: id, exits: body.entry ? body.exits : [{ from: id, label: '' }] };
+      return {
+        entry: id,
+        exits: body.entry ? body.exits : [{ from: id, label: '' }],
+        terminations: body.terminations,
+      };
     }
 
     if (type === 'If') {
@@ -98,7 +103,11 @@ export function buildStudentFlow(tree) {
 
       const consequentExits = connectBranch(decision, consequent, 'Sim');
       const alternateExits = connectBranch(decision, alternate, 'Não');
-      return { entry: decision, exits: [...consequentExits, ...alternateExits] };
+      return {
+        entry: decision,
+        exits: [...consequentExits, ...alternateExits],
+        terminations: [...consequent.terminations, ...alternate.terminations],
+      };
     }
 
     if (type === 'For' || type === 'While') {
@@ -115,7 +124,11 @@ export function buildStudentFlow(tree) {
         addEdge(decision, decision, 'Repetir');
       }
 
-      return { entry: decision, exits: [{ from: decision, label: 'Não' }] };
+      return {
+        entry: decision,
+        exits: [{ from: decision, label: 'Não' }],
+        terminations: body.terminations,
+      };
     }
 
     return null;
@@ -126,7 +139,7 @@ export function buildStudentFlow(tree) {
       return null;
     }
     const id = addNode(step.kind, step.label, source, step.evidence);
-    return { entry: id, exits: [{ from: id, label: '' }] };
+    return { entry: id, exits: [{ from: id, label: '' }], terminations: [] };
   };
 
   const connectBranch = (decision, branch, label) => {
@@ -144,6 +157,7 @@ export function buildStudentFlow(tree) {
   if (program.entry) {
     addEdge(start, program.entry);
     program.exits.forEach(({ from, label }) => addEdge(from, end, label));
+    program.terminations.forEach((from) => addEdge(from, end));
   } else {
     addEdge(start, end);
   }
@@ -167,7 +181,7 @@ function assignmentStep(statement) {
   const target = assignmentTarget(statement);
   const callName = getCallName(fields.value);
 
-  if (callName === 'input') {
+  if (containsCall(fields.value, 'input')) {
     return {
       kind: 'input',
       label: `Ler entrada em ${target}`,
@@ -237,6 +251,19 @@ function getCallName(node) {
     return fieldsOf(func).attr || '';
   }
   return '';
+}
+
+function containsCall(value, name) {
+  if (Array.isArray(value)) {
+    return value.some((item) => containsCall(item, name));
+  }
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  if (value.type === 'Call' && getCallName(value) === name) {
+    return true;
+  }
+  return Object.values(fieldsOf(value)).some((child) => containsCall(child, name));
 }
 
 function expressionToLabel(node) {
