@@ -38,6 +38,13 @@ let analyzeRequestId = 0;
 const totalBlocks = computed(() => exercise.value?.blocks?.length || 0);
 const completedCount = computed(() => validation.value.completedBlockIds.length);
 
+function keepProgressWithError(message) {
+  validation.value = {
+    ...validation.value,
+    error: message || 'Nao foi possivel analisar o codigo Python.',
+  };
+}
+
 onMounted(async () => {
   exercise.value = await props.api.getExercise(props.exerciseId);
   validation.value = evaluateBlocks(exercise.value.blocks || [], {
@@ -63,14 +70,15 @@ watch(studentCode, async (code) => {
     if (requestId !== analyzeRequestId) {
       return;
     }
-    validation.value = evaluateBlocks(exercise.value.blocks || [], {
-      syntaxOk: false,
-      error: err.message || 'Nao foi possivel analisar o codigo Python.',
-    });
+    keepProgressWithError(err.message);
     return;
   }
 
   if (requestId === analyzeRequestId) {
+    if (!features?.syntaxOk) {
+      keepProgressWithError(features?.error);
+      return;
+    }
     validation.value = evaluateBlocks(exercise.value.blocks || [], features);
   }
 });

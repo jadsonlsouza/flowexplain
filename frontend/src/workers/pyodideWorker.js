@@ -35,40 +35,117 @@ self.addEventListener('message', async (event) => {
 
 async function analyze(pyodide, code) {
   pyodide.globals.set('student_code', code);
-  pyodide.runPython(`
-import ast, json
+pyodide.runPython(`
+import ast, builtins, json
 
 code = student_code
 try:
     tree = ast.parse(code)
     calls = []
+    call_counts = {}
     ast_nodes = []
+    ast_node_counts = {}
     operators = []
+    operator_counts = {}
     comparisons = []
+    comparison_counts = {}
+    comparison_constants = []
+    accumulations = []
+    accumulation_counts = {}
+    print_strings = []
+    assigned_names = set()
+    loaded_names = set()
     assignments = 0
 
+    def add_count(target, key):
+        target[key] = target.get(key, 0) + 1
+
+    def name_ids(value):
+        return {child.id for child in ast.walk(value) if isinstance(child, ast.Name)}
+
+    def constant_text(value):
+        if isinstance(value, ast.Constant) and isinstance(value.value, (str, int, float, bool)):
+            return str(value.value)
+        return None
+
     for node in ast.walk(tree):
-        ast_nodes.append(type(node).__name__)
+        node_name = type(node).__name__
+        ast_nodes.append(node_name)
+        add_count(ast_node_counts, node_name)
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Store):
+                assigned_names.add(node.id)
+            elif isinstance(node.ctx, ast.Load):
+                loaded_names.add(node.id)
         if isinstance(node, ast.Call):
+            call_name = None
             if isinstance(node.func, ast.Name):
-                calls.append(node.func.id)
+                call_name = node.func.id
             elif isinstance(node.func, ast.Attribute):
-                calls.append(node.func.attr)
+                call_name = node.func.attr
+            if call_name:
+                calls.append(call_name)
+                add_count(call_counts, call_name)
+                if call_name == "print":
+                    for arg in node.args:
+                        text = constant_text(arg)
+                        if isinstance(text, str):
+                            print_strings.append(text)
         if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
             assignments += 1
         if isinstance(node, ast.AugAssign):
-            operators.append(type(node.op).__name__)
+            operator_name = type(node.op).__name__
+            operators.append(operator_name)
+            add_count(operator_counts, operator_name)
+            if isinstance(node.target, ast.Name):
+                accumulations.append(node.target.id)
+                add_count(accumulation_counts, node.target.id)
             if type(node.op).__name__ == "Add":
                 operators.append("+=")
+                operators.append("+")
+                add_count(operator_counts, "+=")
+                add_count(operator_counts, "+")
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.BinOp):
+            value_names = name_ids(node.value)
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in value_names:
+                    accumulations.append(target.id)
+                    add_count(accumulation_counts, target.id)
+        if isinstance(node, ast.BinOp):
+            operator_name = type(node.op).__name__
+            operators.append(operator_name)
+            add_count(operator_counts, operator_name)
+            if operator_name == "Add":
+                operators.append("+")
+                add_count(operator_counts, "+")
         if isinstance(node, ast.Compare):
-            comparisons.extend(type(op).__name__ for op in node.ops)
+            for op in node.ops:
+                comparison_name = type(op).__name__
+                comparisons.append(comparison_name)
+                add_count(comparison_counts, comparison_name)
+            for value in [node.left, *node.comparators]:
+                text = constant_text(value)
+                if text is not None:
+                    comparison_constants.append(text)
+
+    builtin_names = set(dir(builtins))
+    unresolved_names = sorted(loaded_names - assigned_names - builtin_names)
 
     analysis_json = json.dumps({
         "syntaxOk": True,
         "calls": sorted(set(calls)),
+        "callCounts": call_counts,
         "astNodes": sorted(set(ast_nodes)),
+        "astNodeCounts": ast_node_counts,
         "operators": sorted(set(operators)),
+        "operatorCounts": operator_counts,
         "comparisons": sorted(set(comparisons)),
+        "comparisonCounts": comparison_counts,
+        "comparisonConstants": sorted(set(comparison_constants)),
+        "accumulations": sorted(set(accumulations)),
+        "accumulationCounts": accumulation_counts,
+        "printStrings": print_strings,
+        "unresolvedNames": unresolved_names,
         "assignments": assignments
     })
 except SyntaxError as exc:

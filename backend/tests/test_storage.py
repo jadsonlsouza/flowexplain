@@ -72,6 +72,85 @@ def test_update_draft_replaces_blocks_and_examples(tmp_path):
     assert saved["examples"] == []
 
 
+def test_get_exercise_normalizes_saved_input_and_output_node_shapes(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    payload = sample_payload()
+    payload["mermaid"] = (
+        'flowchart TD\n'
+        'A(["Início"])\n'
+        'B["Ler número"]\n'
+        'C["Somar pares"]\n'
+        'D["Mostrar resultado"]\n'
+        'A --> B\n'
+        'B --> C\n'
+        'C --> D'
+    )
+    payload["blocks"].append(
+        {
+            "id": "show_result",
+            "mermaidNodeId": "D",
+            "label": "Mostrar resultado",
+            "kind": "output",
+            "rubric": {"acceptedEvidence": [{"type": "call", "name": "print"}]},
+            "hint": "Mostre o total calculado.",
+        }
+    )
+    exercise_id = store.create_draft(payload)
+
+    saved = store.get_exercise(exercise_id)
+
+    assert 'B[/"Ler número"/]' in saved["mermaid"]
+    assert 'D[/"Mostrar resultado"/]' in saved["mermaid"]
+
+
+def test_get_exercise_infers_missing_counter_block_from_mermaid_node(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    payload = sample_payload()
+    payload["mermaid"] = (
+        'flowchart TD\n'
+        'A(["Início"])\n'
+        'B["Criar lista"]\n'
+        'C[/\"Ler valor\"/]\n'
+        'D["Incrementar contador"]\n'
+        'A --> B\n'
+        'B --> C\n'
+        'C --> D\n'
+        'D --> C'
+    )
+    payload["blocks"] = [
+        {
+            "id": "create_list",
+            "mermaidNodeId": "B",
+            "label": "Criar lista",
+            "kind": "process",
+            "rubric": {"acceptedEvidence": [{"type": "assignment"}]},
+            "hint": "Crie uma lista para guardar os valores.",
+        },
+        {
+            "id": "read_value",
+            "mermaidNodeId": "C",
+            "label": "Ler valor",
+            "kind": "input",
+            "rubric": {"acceptedEvidence": [{"type": "call", "name": "input"}]},
+            "hint": "Leia o valor do usuário.",
+        },
+    ]
+    exercise_id = store.create_draft(payload)
+
+    saved = store.get_exercise(exercise_id)
+    counter_block = next(block for block in saved["blocks"] if block["mermaidNodeId"] == "D")
+
+    assert counter_block["label"] == "Incrementar contador"
+    assert counter_block["kind"] == "process"
+    assert counter_block["rubric"] == {
+        "acceptedEvidence": [
+            {"type": "ast_node", "node": "For"},
+            {"type": "ast_node", "node": "While"},
+            {"type": "operator", "name": "+="},
+        ]
+    }
+
+
 def test_approve_exercise_is_idempotent_for_approved_exercise(tmp_path, monkeypatch):
     timestamps = iter(
         [

@@ -16,19 +16,46 @@ def build_exercise_generation_messages(prompt, reference_code, subject, examples
 Você é um tutor de programação Python e gerador de exercícios interativos.
 Responda exclusivamente com JSON válido.
 Crie um fluxograma Mermaid abstrato e didático, rubricas para validação ao vivo e dicas que não entregam a resposta.
+
+REGRAS PEDAGÓGICAS DO FLUXOGRAMA
+A explicação tem que ser abstrata, evitando códigos explícitos de programação.
+cada nó deve conter a ação principal do passo.
+Para explicar melhor um passo, crie nós auxiliares conectados ao passo principal.
+
+REGRAS DO MERMAID
 O Mermaid deve começar com flowchart TD.
-Todos os nós Mermaid devem usar texto entre aspas.
+Use apenas sintaxe de flowchart Mermaid.
+Processos devem usar A["Texto"].
+Decisões devem usar A{"Texto"}.
+Início e fim devem usar A(["Texto"]).
 Entrada e saída devem usar paralelogramo, por exemplo A[/"Ler número"/].
+Qualquer ação que envolva leitura, entrada, impressão, exibição ou saída de dados deve usar exclusivamente paralelogramo.
+Todos os nós Mermaid devem usar texto entre aspas duplas.
+Proibido usar <br> ou qualquer HTML.
+É proibido misturar caracteres de abertura e fechamento de nó, como abrir com { e fechar com ].
+Um nó por linha.
+Uma conexão por linha.
+No JSON, use \\n para separar as linhas do diagrama.
+Proibido encadear A --> B --> C na mesma linha.
+Proibido usar \\n ou \\\\n dentro de textos de nós.
+Conexões devem usar X --> Y, com rótulos como X -- "Sim" --> Y quando necessário.
+A última ação do bloco do loop DEVE se conectar de volta ao nó da condição principal para fechar o ciclo visual.
+
+CONTRATO DO JSON
 O JSON deve conter title, subject, prompt, referenceCode, mermaid, blocks e examples.
 Cada bloco deve conter id, mermaidNodeId, label, kind, rubric e hint.
+Todo nó de ação, decisão, entrada ou saída do Mermaid deve ter exatamente um bloco em blocks com mermaidNodeId correspondente.
+Somente os nós de Início e Fim podem ficar fora de blocks.
 rubric deve ser sempre um objeto JSON neste formato:
 {"acceptedEvidence":[{"type":"call","name":"input"}]}.
 Tipos permitidos em acceptedEvidence:
 - {"type":"call","name":"input"} ou {"type":"call","name":"print"}
 - {"type":"ast_node","node":"For"} ou {"type":"ast_node","node":"While"}
 - {"type":"operator","name":"+="}
+- {"type":"accumulation"}
 - {"type":"comparison","name":"<="}
 - {"type":"assignment"}
+Para blocos de soma, totalização ou acumulação, prefira {"type":"accumulation"}.
 Nunca retorne rubric como texto, lista solta ou explicação.
 """.strip()
     user = {

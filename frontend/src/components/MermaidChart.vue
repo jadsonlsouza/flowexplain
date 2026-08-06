@@ -44,7 +44,7 @@ function sanitizeSvg(svg) {
   template.innerHTML = svg;
 
   template.content.querySelectorAll('*').forEach((element) => {
-    if (['script', 'foreignobject'].includes(element.localName.toLowerCase())) {
+    if (['script', 'iframe', 'object', 'embed', 'link', 'meta'].includes(element.localName.toLowerCase())) {
       element.remove();
       return;
     }
@@ -78,7 +78,7 @@ function cleanMermaidCode(code) {
 
 function getNodeId(element) {
   const rawId = element.id || '';
-  const flowchartMatch = rawId.match(/^flowchart-(.+)-\d+$/);
+  const flowchartMatch = rawId.match(/(?:^|-)flowchart-(.+)-\d+$/);
 
   if (flowchartMatch) {
     return flowchartMatch[1];
@@ -202,6 +202,14 @@ watch(
 
 .mermaid-chart-canvas :deep(.node) {
   transition: filter 140ms ease, opacity 140ms ease;
+}
+
+.mermaid-chart-canvas :deep(.label),
+.mermaid-chart-canvas :deep(.nodeLabel),
+.mermaid-chart-canvas :deep(text) {
+  color: #111827 !important;
+  fill: #111827 !important;
+  line-height: 1.25;
 }
 
 .mermaid-chart-canvas :deep(.node.is-completed-node rect),

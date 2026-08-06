@@ -48,6 +48,38 @@ def test_normalize_generated_payload_keeps_valid_payload():
     assert normalized["examples"][0]["expected_stdout"] == "10\n"
 
 
+def test_normalize_generated_payload_coerces_input_and_output_nodes_to_parallelograms():
+    payload = valid_payload()
+    payload["mermaid"] = (
+        'flowchart TD\n'
+        'A(["Início"])\n'
+        'B["Ler número"]\n'
+        'C["Calcular dobro"]\n'
+        'D["Mostrar resultado"]\n'
+        'E(["Fim"])\n'
+        'A --> B\n'
+        'B --> C\n'
+        'C --> D\n'
+        'D --> E'
+    )
+    payload["blocks"].append(
+        {
+            "id": "show_result",
+            "mermaidNodeId": "D",
+            "label": "Mostrar resultado",
+            "kind": "output",
+            "rubric": {"acceptedEvidence": [{"type": "call", "name": "print"}]},
+            "hint": "Mostre o resultado no fim.",
+        }
+    )
+
+    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+    assert 'B[/"Ler número"/]' in normalized["mermaid"]
+    assert 'D[/"Mostrar resultado"/]' in normalized["mermaid"]
+    assert 'C["Calcular dobro"]' in normalized["mermaid"]
+
+
 def test_normalize_rejects_missing_block_node():
     payload = valid_payload()
     payload["blocks"][0]["mermaidNodeId"] = "Z"

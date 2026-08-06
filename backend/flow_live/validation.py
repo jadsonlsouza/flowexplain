@@ -6,6 +6,11 @@ class GeneratedPayloadError(ValueError):
 
 
 NODE_PATTERN = re.compile(r"(?:^|(?<=[\s>-]))([A-Za-z][\w-]*)\s*(?:\(\[|\[/|\[|\{|\()", re.MULTILINE)
+NODE_SHAPE_TEMPLATE = r"(?<![\w-])({node_id})\s*(\(\[.*?\]\)|\[/.*?/\]|\[.*?\]|\{{.*?\}}|\(.*?\))"
+NODE_DECLARATION_PATTERN = re.compile(
+    r"(?:^|(?<=[\s>-]))([A-Za-z][\w-]*)\s*(\(\[.*?\]\)|\[/.*?/\]|\[.*?\]|\{.*?\}|\(.*?\))",
+    re.MULTILINE,
+)
 
 
 def extract_mermaid_node_ids(mermaid):
@@ -17,6 +22,33 @@ def extract_mermaid_node_ids(mermaid):
         for match in NODE_PATTERN.finditer(stripped):
             node_ids.add(match.group(1))
     return node_ids
+
+
+def extract_mermaid_nodes(mermaid):
+    nodes = []
+    seen_ids = set()
+    for line in str(mermaid or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.lower().startswith(("flowchart", "graph")):
+            continue
+        for match in NODE_DECLARATION_PATTERN.finditer(stripped):
+            node_id = match.group(1)
+            if node_id in seen_ids:
+                continue
+            seen_ids.add(node_id)
+            shape = match.group(2)
+            label = clean_mermaid_label(extract_shape_label(shape))
+            nodes.append({"id": node_id, "label": label, "shape": shape})
+    return nodes
+
+
+def extract_shape_label(shape):
+    value = str(shape or "").strip()
+    for prefix, suffix in (("([", "])"), ("[/", "/]"), ("[", "]"), ("{", "}"), ("(", ")")):
+        if value.startswith(prefix) and value.endswith(suffix):
+            value = value[len(prefix):-len(suffix)]
+            break
+    return value.strip().strip('"')
 
 
 def normalize_generated_payload(data, fallback_prompt, fallback_code):
@@ -75,6 +107,8 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
             }
         )
 
+    mermaid = normalize_mermaid_node_shapes(mermaid, normalized_blocks)
+
     return {
         "title": clean_first_present(data.get("title"), "Exercício sem título"),
         "subject": clean_first_present(data.get("subject"), "Sem assunto"),
@@ -84,6 +118,30 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
         "blocks": normalized_blocks,
         "examples": examples,
     }
+
+
+def normalize_mermaid_node_shapes(mermaid, blocks):
+    normalized_mermaid = str(mermaid or "")
+
+    for block in blocks or []:
+        kind = str(block.get("kind") or "").strip().lower()
+        if kind not in {"input", "output"}:
+            continue
+
+        node_id = str(block.get("mermaidNodeId") or "").strip()
+        label = clean_mermaid_label(block.get("label"))
+        if not node_id or not label:
+            continue
+
+        pattern = re.compile(NODE_SHAPE_TEMPLATE.format(node_id=re.escape(node_id)))
+        replacement = rf'\1[/"{label}"/]'
+        normalized_mermaid = pattern.sub(replacement, normalized_mermaid, count=1)
+
+    return normalized_mermaid
+
+
+def clean_mermaid_label(value):
+    return re.sub(r"\s+", " ", str(value or "")).strip().replace('"', "'")
 
 
 def clean_first_present(*values):

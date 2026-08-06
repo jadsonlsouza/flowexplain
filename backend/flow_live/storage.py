@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from .validation import extract_mermaid_nodes, normalize_mermaid_node_shapes
+
 
 SCHEMA = """
 create table if not exists subjects (
@@ -250,29 +252,32 @@ class ExerciseStore:
 
 
 def serialize_exercise(row, blocks, examples):
+    serialized_blocks = [
+        {
+            "id": block["id"],
+            "mermaidNodeId": block["mermaid_node_id"],
+            "label": block["label"],
+            "kind": block["kind"],
+            "rubric": json.loads(block["rubric_json"]),
+            "hint": block["hint"],
+        }
+        for block in blocks
+    ]
+    serialized_blocks = add_inferred_blocks(row["mermaid"], serialized_blocks)
+
     return {
         "id": row["id"],
         "status": row["status"],
         "title": row["title"],
         "prompt": row["prompt"],
         "referenceCode": row["reference_code"],
-        "mermaid": row["mermaid"],
+        "mermaid": normalize_mermaid_node_shapes(row["mermaid"], serialized_blocks),
         "generationPayload": json.loads(row["generation_payload_json"]),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "approved_at": row["approved_at"],
         "subject": {"id": row["subject_id_value"], "name": row["subject_name"]},
-        "blocks": [
-            {
-                "id": block["id"],
-                "mermaidNodeId": block["mermaid_node_id"],
-                "label": block["label"],
-                "kind": block["kind"],
-                "rubric": json.loads(block["rubric_json"]),
-                "hint": block["hint"],
-            }
-            for block in blocks
-        ],
+        "blocks": serialized_blocks,
         "examples": [
             {
                 "id": example["id"],
@@ -284,6 +289,54 @@ def serialize_exercise(row, blocks, examples):
             for example in examples
         ],
     }
+
+
+def add_inferred_blocks(mermaid, blocks):
+    block_node_ids = {block["mermaidNodeId"] for block in blocks}
+    next_index = len(blocks) + 1
+    inferred_blocks = list(blocks)
+
+    for node in extract_mermaid_nodes(mermaid):
+        node_id = node["id"]
+        label = node["label"]
+        if node_id in block_node_ids or is_terminal_label(label):
+            continue
+
+        inferred = infer_block_from_label(node_id, label, next_index)
+        if inferred is None:
+            continue
+
+        inferred_blocks.append(inferred)
+        block_node_ids.add(node_id)
+        next_index += 1
+
+    return inferred_blocks
+
+
+def is_terminal_label(label):
+    return str(label or "").strip().lower() in {"início", "inicio", "fim"}
+
+
+def infer_block_from_label(node_id, label, index):
+    normalized = str(label or "").strip().lower()
+
+    if "incrementar contador" in normalized or "contador" in normalized:
+        return {
+            "id": f"inferred_{node_id.lower()}",
+            "mermaidNodeId": node_id,
+            "label": label,
+            "kind": "process",
+            "rubric": {
+                "acceptedEvidence": [
+                    {"type": "ast_node", "node": "For"},
+                    {"type": "ast_node", "node": "While"},
+                    {"type": "operator", "name": "+="},
+                ]
+            },
+            "hint": "Use uma repetição ou atualize o contador do laço.",
+        }
+
+    return None
 
 
 def utc_now():

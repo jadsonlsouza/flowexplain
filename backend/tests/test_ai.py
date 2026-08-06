@@ -24,6 +24,28 @@ def test_generation_messages_include_prompt_and_reference_code():
     assert "blocks" in combined
 
 
+def test_generation_prompt_keeps_flow_explain_mermaid_rules():
+    messages = build_exercise_generation_messages(
+        prompt="Some números pares.",
+        reference_code="for n in range(3):\n    print(n)",
+        subject="Repetição",
+        examples=[],
+    )
+
+    system_prompt = messages[0]["content"]
+
+    assert "A explicação tem que ser abstrata" in system_prompt
+    assert "cada nó deve conter a ação principal" in system_prompt
+    assert "nós auxiliares" in system_prompt
+    assert "Proibido usar <br> ou qualquer HTML" in system_prompt
+    assert "Um nó por linha" in system_prompt
+    assert "Uma conexão por linha" in system_prompt
+    assert "Proibido encadear A --> B --> C" in system_prompt
+    assert "Proibido usar \\n ou \\\\n dentro de textos de nós" in system_prompt
+    assert "A última ação do bloco do loop DEVE se conectar de volta" in system_prompt
+    assert "Todo nó de ação, decisão, entrada ou saída" in system_prompt
+
+
 def test_openai_service_requires_api_key():
     service = OpenAIAssistantService(api_key="", model="gpt-4o")
 

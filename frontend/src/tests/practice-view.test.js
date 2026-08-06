@@ -276,4 +276,68 @@ describe('PracticeView', () => {
     expect(wrapper.text()).toContain('Falha no analisador Python.');
     expect(wrapper.text()).toContain('0 de 1 blocos');
   });
+
+  it('keeps the last valid progress while the student is typing incomplete Python', async () => {
+    const twoInputExercise = {
+      ...exercise,
+      mermaid: 'flowchart TD\nB[/"Ler nota"/]\nC[/"Ler comentário"/]',
+      blocks: [
+        {
+          id: 'read_note',
+          mermaidNodeId: 'B',
+          label: 'Ler nota',
+          kind: 'input',
+          rubric: { acceptedEvidence: [{ type: 'call', name: 'input' }] },
+          hint: 'Leia a nota.',
+        },
+        {
+          id: 'read_comment',
+          mermaidNodeId: 'C',
+          label: 'Ler comentário',
+          kind: 'input',
+          rubric: { acceptedEvidence: [{ type: 'call', name: 'input' }] },
+          hint: 'Leia o comentário.',
+        },
+      ],
+    };
+    const api = {
+      getExercise: vi.fn(async () => twoInputExercise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      analyzeCode: vi.fn()
+        .mockResolvedValueOnce({
+          syntaxOk: true,
+          calls: ['input'],
+          callCounts: { input: 2 },
+          astNodes: [],
+          operators: [],
+        })
+        .mockResolvedValueOnce({
+          syntaxOk: false,
+          error: 'expected an indented block na linha 3',
+        }),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue('nota = input()\ncomentario = input()');
+    await flushPromises();
+    expect(wrapper.text()).toContain('2 de 2 blocos');
+
+    await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue(
+      "nota = input()\ncomentario = input()\nif nota == 5:",
+    );
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('expected an indented block na linha 3');
+    expect(wrapper.text()).toContain('2 de 2 blocos');
+  });
 });

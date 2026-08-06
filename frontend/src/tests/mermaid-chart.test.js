@@ -103,6 +103,33 @@ describe('MermaidChart', () => {
     expect(wrapper.find('#flowchart-B-1').classes()).toContain('is-completed-node');
   });
 
+  it('marks completed nodes when mermaid prefixes rendered node ids', async () => {
+    mermaid.render.mockResolvedValueOnce({
+      svg: `
+        <svg>
+          <g class="node" id="mermaid-chart-123-flowchart-A-0">
+            <span class="nodeLabel">Preparar</span>
+          </g>
+          <g class="node" id="mermaid-chart-123-flowchart-B-1">
+            <span class="nodeLabel">Ler entrada</span>
+          </g>
+        </svg>
+      `,
+    });
+
+    const wrapper = mount(MermaidChart, {
+      props: {
+        code: 'flowchart TD\nA --> B',
+        completedNodeIds: ['B'],
+      },
+    });
+
+    await flushPromises();
+
+    expect(wrapper.find('#mermaid-chart-123-flowchart-A-0').classes()).not.toContain('is-completed-node');
+    expect(wrapper.find('#mermaid-chart-123-flowchart-B-1').classes()).toContain('is-completed-node');
+  });
+
   it('clears stale SVG and shows error UI when rendering fails', async () => {
     const wrapper = mount(MermaidChart, {
       props: {
@@ -126,7 +153,10 @@ describe('MermaidChart', () => {
       svg: `
         <svg>
           <script>alert('xss')</script>
-          <foreignObject><div>bad</div></foreignObject>
+          <foreignObject>
+            <div class="nodeLabel" onclick="alert('xss')">Texto seguro</div>
+            <script>alert('xss')</script>
+          </foreignObject>
           <g class="node" id="flowchart-A-0" onclick="alert('xss')">
             <a href="javascript:alert('xss')" xlink:href="javascript:alert('xss')">
               <image src="javascript:alert('xss')" />
@@ -146,7 +176,9 @@ describe('MermaidChart', () => {
     await flushPromises();
 
     expect(wrapper.find('script').exists()).toBe(false);
-    expect(wrapper.find('foreignObject').exists()).toBe(false);
+    expect(wrapper.find('foreignObject').exists()).toBe(true);
+    expect(wrapper.find('foreignObject .nodeLabel').text()).toBe('Texto seguro');
+    expect(wrapper.find('foreignObject .nodeLabel').attributes('onclick')).toBeUndefined();
     expect(wrapper.find('.node').attributes('onclick')).toBeUndefined();
     expect(wrapper.find('a').attributes('href')).toBeUndefined();
     expect(wrapper.find('a').attributes('xlink:href')).toBeUndefined();
