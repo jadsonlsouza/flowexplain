@@ -1,0 +1,159 @@
+import copy
+
+import pytest
+
+from flow_live.student_flow_validation import (
+    StudentFlowPayloadError,
+    normalize_student_flow_payload,
+)
+
+
+def valid_payload():
+    return {
+        "mermaid": (
+            'flowchart TD\n'
+            'S1(["Início"])\n'
+            'S2[/"Ler nota"/]\n'
+            'S3["Avaliar resultado"]\n'
+            'S4(["Fim"])\n'
+            'S1 --> S2\n'
+            'S2 --> S3\n'
+            'S3 --> S4'
+        ),
+        "nodes": [
+            {"id": "S1", "label": "Início", "kind": "start", "lines": [], "evidence": []},
+            {
+                "id": "S2",
+                "label": 'Ler "nota"',
+                "kind": "input",
+                "lines": [1],
+                "evidence": [{"type": "call", "name": "input"}],
+                "ignored": "remove me",
+            },
+            {"id": "S3", "label": "Avaliar resultado", "kind": "process", "lines": [2], "evidence": []},
+            {"id": "S4", "label": "Fim", "kind": "end", "lines": [], "evidence": []},
+        ],
+        "edges": [
+            {"from": "S1", "to": "S2", "label": "", "ignored": True},
+            {"from": "S2", "to": "S3", "label": ""},
+            {"from": "S3", "to": "S4", "label": ""},
+        ],
+        "comparison": {
+            "matches": [{"studentNodeId": "S2", "referenceNodeId": "B", "reason": "Ambos leem a nota", "ignored": True}],
+            "missingReferenceNodeIds": ["C"],
+            "extraStudentNodeIds": ["S3"],
+            "pathDifferences": [
+                {
+                    "type": "order",
+                    "earlierStudentNodeId": "S2",
+                    "earlierReferenceNodeId": "B",
+                    "laterStudentNodeId": "S3",
+                    "laterReferenceNodeId": "C",
+                    "ignored": True,
+                }
+            ],
+            "summary": "Há uma diferença de ordem.",
+            "ignored": True,
+        },
+        "ignored": True,
+    }
+
+
+def test_normalize_student_flow_payload_returns_the_unified_contract():
+    normalized = normalize_student_flow_payload(valid_payload(), {"B", "C"})
+
+    assert normalized == {
+        "mermaid": valid_payload()["mermaid"],
+        "nodes": [
+            {"id": "S1", "label": "Início", "kind": "start", "lines": [], "evidence": []},
+            {
+                "id": "S2",
+                "label": "Ler 'nota'",
+                "kind": "input",
+                "lines": [1],
+                "evidence": [{"type": "call", "name": "input"}],
+            },
+            {"id": "S3", "label": "Avaliar resultado", "kind": "process", "lines": [2], "evidence": []},
+            {"id": "S4", "label": "Fim", "kind": "end", "lines": [], "evidence": []},
+        ],
+        "edges": [
+            {"from": "S1", "to": "S2", "label": ""},
+            {"from": "S2", "to": "S3", "label": ""},
+            {"from": "S3", "to": "S4", "label": ""},
+        ],
+        "comparison": {
+            "matches": [{"studentNodeId": "S2", "referenceNodeId": "B", "reason": "Ambos leem a nota"}],
+            "missingReferenceNodeIds": ["C"],
+            "extraStudentNodeIds": ["S3"],
+            "pathDifferences": [
+                {
+                    "type": "order",
+                    "earlierStudentNodeId": "S2",
+                    "earlierReferenceNodeId": "B",
+                    "laterStudentNodeId": "S3",
+                    "laterReferenceNodeId": "C",
+                }
+            ],
+            "summary": "Há uma diferença de ordem.",
+        },
+    }
+
+
+def test_normalize_student_flow_payload_rejects_non_flowchart_mermaid():
+    payload = valid_payload()
+    payload["mermaid"] = 'sequenceDiagram\nS1->>S2: ler'
+
+    with pytest.raises(StudentFlowPayloadError, match="flowchart"):
+        normalize_student_flow_payload(payload, {"B", "C"})
+
+
+def test_normalize_student_flow_payload_rejects_duplicate_node_ids():
+    payload = valid_payload()
+    payload["nodes"].append(copy.deepcopy(payload["nodes"][1]))
+
+    with pytest.raises(StudentFlowPayloadError, match="duplicate node id"):
+        normalize_student_flow_payload(payload, {"B", "C"})
+
+
+def test_normalize_student_flow_payload_rejects_edge_with_unknown_node():
+    payload = valid_payload()
+    payload["edges"][0]["to"] = "S99"
+
+    with pytest.raises(StudentFlowPayloadError, match="unknown node"):
+        normalize_student_flow_payload(payload, {"B", "C"})
+
+
+def test_normalize_student_flow_payload_rejects_match_with_unknown_student_node():
+    payload = valid_payload()
+    payload["comparison"]["matches"][0]["studentNodeId"] = "S99"
+
+    with pytest.raises(StudentFlowPayloadError, match="unknown student node"):
+        normalize_student_flow_payload(payload, {"B", "C"})
+
+
+def test_normalize_student_flow_payload_rejects_match_with_unknown_reference_node():
+    payload = valid_payload()
+    payload["comparison"]["matches"][0]["referenceNodeId"] = "Z"
+
+    with pytest.raises(StudentFlowPayloadError, match="unknown reference node"):
+        normalize_student_flow_payload(payload, {"B", "C"})
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["matches", "missingReferenceNodeIds", "extraStudentNodeIds", "pathDifferences"],
+)
+def test_normalize_student_flow_payload_rejects_non_list_comparison_fields(field):
+    payload = valid_payload()
+    payload["comparison"][field] = {}
+
+    with pytest.raises(StudentFlowPayloadError, match=field):
+        normalize_student_flow_payload(payload, {"B", "C"})
+
+
+def test_normalize_student_flow_payload_rejects_non_positive_lines():
+    payload = valid_payload()
+    payload["nodes"][1]["lines"] = [0]
+
+    with pytest.raises(StudentFlowPayloadError, match="positive integer"):
+        normalize_student_flow_payload(payload, {"B", "C"})

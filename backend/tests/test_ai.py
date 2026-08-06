@@ -6,7 +6,26 @@ from flow_live.ai import (
     MissingAIConfiguration,
     OpenAIAssistantService,
     build_exercise_generation_messages,
+    build_student_flow_messages,
 )
+
+
+def exercise_fixture():
+    return {
+        "prompt": "Leia uma nota e informe o resultado.",
+        "referenceCode": "print('segredo do gabarito')",
+        "mermaid": 'flowchart TD\nA(["Início"])\nB[/"Ler nota"/]\nC(["Fim"])\nA --> B\nB --> C',
+        "blocks": [
+            {
+                "id": "read_note",
+                "mermaidNodeId": "B",
+                "label": "Ler nota",
+                "kind": "input",
+                "rubric": {"acceptedEvidence": [{"type": "call", "name": "input"}]},
+                "hint": "Leia a nota.",
+            }
+        ],
+    }
 
 
 def test_generation_messages_include_prompt_and_reference_code():
@@ -44,6 +63,18 @@ def test_generation_prompt_keeps_flow_explain_mermaid_rules():
     assert "Proibido usar \\n ou \\\\n dentro de textos de nós" in system_prompt
     assert "A última ação do bloco do loop DEVE se conectar de volta" in system_prompt
     assert "Todo nó de ação, decisão, entrada ou saída" in system_prompt
+
+
+def test_student_flow_prompt_uses_reference_flow_but_not_reference_code():
+    messages = build_student_flow_messages(exercise_fixture(), "print('aluno')")
+
+    combined = "\n".join(message["content"] for message in messages)
+
+    assert json.loads(messages[1]["content"])["mermaid"] == exercise_fixture()["mermaid"]
+    assert "print('segredo do gabarito')" not in combined
+    assert "studentCode" in combined
+    assert "flowchart TD" in combined
+    assert "paralelogramo" in combined
 
 
 def test_openai_service_requires_api_key():
@@ -105,3 +136,21 @@ def test_openai_service_parses_generation_json():
 
     assert payload["title"] == "Dobro"
     assert payload["blocks"][0]["id"] == "read"
+
+
+def test_openai_service_generates_student_flow_as_json():
+    content = json.dumps({"mermaid": "flowchart TD", "nodes": [], "edges": [], "comparison": {}})
+    client = FakeClient(content)
+    service = OpenAIAssistantService(api_key="test", model="gpt-4o", client=client)
+
+    payload = service.generate_student_flow(exercise_fixture(), "print('aluno')")
+
+    assert payload["mermaid"] == "flowchart TD"
+    assert client.chat.completions.calls == [
+        {
+            "model": "gpt-4o",
+            "response_format": {"type": "json_object"},
+            "messages": build_student_flow_messages(exercise_fixture(), "print('aluno')"),
+            "temperature": 0.2,
+        }
+    ]

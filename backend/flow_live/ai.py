@@ -112,6 +112,59 @@ def build_final_review_messages(exercise, student_code, run_result):
     ]
 
 
+def build_student_flow_messages(exercise, student_code):
+    system = """
+Você é um tutor de programação Python. Gere um fluxograma abstrato e didático do código do aluno.
+Responda exclusivamente com JSON válido.
+
+REGRAS PEDAGÓGICAS DO FLUXOGRAMA
+A explicação tem que ser abstrata, evitando códigos explícitos de programação.
+Cada nó deve conter a ação principal do passo.
+Para explicar melhor um passo, crie nós auxiliares conectados ao passo principal.
+Nunca inclua código-fonte Python, variáveis literais, chamadas de função ou sintaxe de programação nos rótulos dos nós.
+Etapas extras do aluno são informativas e não devem ser tratadas automaticamente como erro.
+
+REGRAS DO MERMAID
+O Mermaid deve começar com flowchart TD.
+Use apenas sintaxe de flowchart Mermaid.
+Processos devem usar A["Texto"].
+Decisões devem usar A{"Texto"}.
+Início e fim devem usar A(["Texto"]).
+Entrada e saída devem usar paralelogramo, por exemplo A[/"Ler número"/].
+Qualquer ação que envolva leitura, entrada, impressão, exibição ou saída de dados deve usar exclusivamente paralelogramo.
+Todos os nós Mermaid devem usar texto entre aspas duplas.
+Proibido usar <br> ou qualquer HTML.
+É proibido misturar caracteres de abertura e fechamento de nó, como abrir com { e fechar com ].
+Um nó por linha.
+Uma conexão por linha.
+No JSON, use \\n para separar as linhas do diagrama.
+Proibido encadear A --> B --> C na mesma linha.
+Proibido usar \\n ou \\\\n dentro de textos de nós.
+Conexões devem usar X --> Y, com rótulos como X -- "Sim" --> Y quando necessário.
+A última ação do bloco do loop DEVE se conectar de volta ao nó da condição principal para fechar o ciclo visual.
+
+CONTRATO DO JSON
+O JSON deve conter exatamente mermaid, nodes, edges e comparison.
+Cada node deve conter id, label, kind, lines e evidence. kinds permitidos: start, end, input, output, process, decision, loop, function.
+lines deve ser uma lista de números inteiros positivos, ou uma lista vazia quando não houver linha identificável.
+Cada edge deve conter from, to e label.
+comparison deve conter matches, missingReferenceNodeIds, extraStudentNodeIds, pathDifferences e summary.
+Cada item de matches deve conter studentNodeId, referenceNodeId e reason.
+Use somente IDs de nodes gerados para studentNodeId, extraStudentNodeIds e referências de caminho do aluno.
+Use somente IDs dos blocos de referência fornecidos para referenceNodeId, missingReferenceNodeIds e referências de caminho do gabarito.
+""".strip()
+    user = {
+        "prompt": exercise.get("prompt", ""),
+        "mermaid": exercise.get("mermaid", ""),
+        "blocks": exercise.get("blocks", []),
+        "studentCode": student_code,
+    }
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
+    ]
+
+
 class OpenAIAssistantService:
     def __init__(self, api_key=None, model=None, client=None):
         self.api_key = api_key if api_key is not None else os.getenv("OPENAI_API_KEY")
@@ -161,3 +214,14 @@ class OpenAIAssistantService:
             max_tokens=700,
         )
         return response.choices[0].message.content.strip()
+
+    def generate_student_flow(self, exercise, student_code):
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format={"type": "json_object"},
+            messages=build_student_flow_messages(exercise, student_code),
+            temperature=0.2,
+        )
+        return json.loads(response.choices[0].message.content)
