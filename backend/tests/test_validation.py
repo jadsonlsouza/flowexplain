@@ -177,6 +177,23 @@ def test_normalize_keeps_valid_structural_rubric():
     assert normalized["blocks"][0]["rubric"] == payload["blocks"][0]["rubric"]
 
 
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        {"type": "assignment", "targetBind": "items"},
+        {"type": "assignment", "constant": 0},
+        {"type": "accumulation", "targetBind": "total"},
+    ],
+)
+def test_normalize_keeps_meaningful_assignment_and_accumulation_rubrics(requirement):
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {"allOf": [requirement], "anyOf": []}
+
+    normalized = normalize_generated_payload(payload, "Prompt", "items = []")
+
+    assert normalized["blocks"][0]["rubric"]["allOf"] == [requirement]
+
+
 def test_normalize_rejects_accepted_evidence_in_generated_payloads():
     payload = valid_payload()
     payload["blocks"][0]["rubric"] = {
@@ -236,3 +253,49 @@ def test_normalize_rejects_non_string_required_requirement_fields(requirement):
 
     with pytest.raises(GeneratedPayloadError, match="must be a non-empty string"):
         normalize_generated_payload(payload, "Prompt", "n = int(input())")
+
+
+@pytest.mark.parametrize("requirement_type", ["assignment", "accumulation"])
+def test_normalize_rejects_requirements_without_meaningful_selectors(requirement_type):
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {
+        "allOf": [{"type": requirement_type}],
+        "anyOf": [],
+    }
+
+    with pytest.raises(GeneratedPayloadError, match="must contain at least one selector"):
+        normalize_generated_payload(payload, "Prompt", "total = 0")
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        {"type": "assignment", "targetBind": ""},
+        {"type": "assignment", "targetRef": []},
+        {"type": "assignment", "insideRef": {}},
+        {"type": "accumulation", "targetBind": " "},
+        {"type": "accumulation", "targetRef": []},
+        {"type": "accumulation", "sourceBind": {}},
+        {"type": "accumulation", "sourceRef": 1},
+        {"type": "accumulation", "insideRef": False},
+        {"type": "accumulation", "form": None},
+    ],
+)
+def test_normalize_rejects_invalid_assignment_and_accumulation_string_selectors(requirement):
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {"allOf": [requirement], "anyOf": []}
+
+    with pytest.raises(GeneratedPayloadError, match="must be a non-empty string"):
+        normalize_generated_payload(payload, "Prompt", "total = 0")
+
+
+@pytest.mark.parametrize("constant", [[], {}])
+def test_normalize_rejects_non_scalar_assignment_constants(constant):
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {
+        "allOf": [{"type": "assignment", "constant": constant}],
+        "anyOf": [],
+    }
+
+    with pytest.raises(GeneratedPayloadError, match="constant must be a scalar JSON value"):
+        normalize_generated_payload(payload, "Prompt", "total = 0")

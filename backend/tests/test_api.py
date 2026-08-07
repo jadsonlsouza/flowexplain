@@ -291,6 +291,8 @@ def test_regenerate_rubrics_returns_404_for_missing_exercise(assistant_client):
         {"acceptedEvidence": [{"type": "call", "name": "input"}]},
         {"allOf": [], "anyOf": []},
         {"allOf": [{"type": "unknown"}], "anyOf": []},
+        {"allOf": [{"type": "assignment"}], "anyOf": []},
+        {"allOf": [{"type": "accumulation"}], "anyOf": []},
     ],
 )
 def test_regenerate_rubrics_returns_422_for_invalid_generated_rubrics(tmp_path, rubric):
@@ -304,10 +306,12 @@ def test_regenerate_rubrics_returns_422_for_invalid_generated_rubrics(tmp_path, 
     )
     invalid_client = app.test_client()
     exercise_id = create_approved_exercise(invalid_client)
+    before = invalid_client.get(f"/api/exercises/{exercise_id}").get_json()["exercise"]
 
     response = invalid_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
 
     assert response.status_code == 422
+    assert invalid_client.get(f"/api/exercises/{exercise_id}").get_json()["exercise"] == before
 
 
 def test_regenerate_rubrics_rejects_changed_block_identity(tmp_path):

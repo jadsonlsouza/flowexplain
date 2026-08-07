@@ -28,6 +28,14 @@ REQUIRED_REQUIREMENT_FIELDS = {
     "operator": "name",
     "output_text": "value",
 }
+MINIMUM_SELECTOR_FIELDS = {
+    "assignment": {"targetBind", "targetRef", "constant", "insideRef"},
+    "accumulation": {"targetBind", "targetRef", "sourceBind", "sourceRef", "insideRef", "form"},
+}
+STRING_SELECTOR_FIELDS = {
+    "assignment": {"targetBind", "targetRef", "insideRef"},
+    "accumulation": {"targetBind", "targetRef", "sourceBind", "sourceRef", "insideRef", "form"},
+}
 
 
 def extract_mermaid_node_ids(mermaid):
@@ -272,5 +280,18 @@ def normalize_requirements(requirements, label):
             or not requirement[required_field].strip()
         ):
             raise GeneratedPayloadError(f"{item_label} {required_field} must be a non-empty string.")
+        selector_fields = MINIMUM_SELECTOR_FIELDS.get(requirement_type, set())
+        if selector_fields and not any(field in requirement for field in selector_fields):
+            raise GeneratedPayloadError(f"{item_label} must contain at least one selector.")
+        for field in STRING_SELECTOR_FIELDS.get(requirement_type, set()):
+            if field in requirement and (
+                not isinstance(requirement[field], str)
+                or not requirement[field].strip()
+            ):
+                raise GeneratedPayloadError(f"{item_label} {field} must be a non-empty string.")
+        if requirement_type == "assignment" and "constant" in requirement:
+            constant = requirement["constant"]
+            if constant is not None and not isinstance(constant, (str, int, float, bool)):
+                raise GeneratedPayloadError(f"{item_label} constant must be a scalar JSON value.")
         normalized.append(dict(requirement))
     return normalized
