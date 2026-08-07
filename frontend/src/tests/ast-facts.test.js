@@ -28,6 +28,11 @@ const assign = (target, value, lineno) => node('Assign', {
   targets: [name(target, lineno)],
   value,
 }, lineno);
+const tuple = (elements, lineno) => node('Tuple', { elts: elements, ctx: node('Store') }, lineno);
+const destructuredAssign = (targets, value, lineno) => node('Assign', {
+  targets: [tuple(targets.map((target) => name(target, lineno)), lineno)],
+  value,
+}, lineno);
 const augAssign = (target, operator, source, lineno) => node('AugAssign', {
   target: name(target, lineno),
   op: node(operator),
@@ -85,6 +90,16 @@ describe('extractAstFacts', () => {
     expect(facts.find((fact) => fact.type === 'comparison')).toMatchObject({ operator: '!=', target: 'nota' });
   });
 
+  it('keeps an input call attached to its assigned target', () => {
+    const { facts } = extractAstFacts(moduleNode([
+      assignInput('valor', 1),
+    ]));
+
+    expect(facts.find((fact) => fact.type === 'call' && fact.callName === 'input')).toMatchObject({
+      target: 'valor',
+    });
+  });
+
   it('emits assignments, calls, literal print text, and generic calls without changing identities', () => {
     const { facts } = extractAstFacts(moduleNode([
       assign('limite', constant(10, 1), 1),
@@ -111,13 +126,46 @@ describe('extractAstFacts', () => {
     ]));
 
     expect(facts).toContainEqual(expect.objectContaining({
-      type: 'accumulation', target: 'total', sources: ['valor'], operator: '+', form: 'self_add',
+      type: 'accumulation', target: 'total', sources: ['total', 'valor'], operator: '+', form: 'self_add',
     }));
     expect(facts).toContainEqual(expect.objectContaining({
       type: 'accumulation', target: 'total', sources: ['extra'], operator: '+=', form: 'augmented',
     }));
     expect(facts).toContainEqual(expect.objectContaining({ type: 'operator', operator: '+' }));
     expect(facts).toContainEqual(expect.objectContaining({ type: 'operator', operator: '+=' }));
+  });
+
+  it('preserves a target variable when it is also an augmented accumulation source', () => {
+    const { facts } = extractAstFacts(moduleNode([
+      augAssign('total', 'Add', 'total', 1),
+    ]));
+
+    expect(facts.find((fact) => fact.type === 'accumulation')).toMatchObject({
+      target: 'total', sources: ['total'], form: 'augmented',
+    });
+  });
+
+  it('preserves a target variable when it is also a self-add source', () => {
+    const { facts } = extractAstFacts(moduleNode([
+      selfAdd('total', 'total', 1),
+    ]));
+
+    expect(facts.find((fact) => fact.type === 'accumulation')).toMatchObject({
+      target: 'total', sources: ['total'], form: 'self_add',
+    });
+  });
+
+  it('emits every destructured target and keeps the first target on its call context', () => {
+    const { facts, unresolvedNames } = extractAstFacts(moduleNode([
+      destructuredAssign(['primeiro', 'segundo'], call('dividir', [name('primeiro', 1), name('segundo', 1)], 1), 1),
+    ]));
+
+    expect(facts).toContainEqual(expect.objectContaining({ type: 'assignment', target: 'primeiro' }));
+    expect(facts).toContainEqual(expect.objectContaining({ type: 'assignment', target: 'segundo' }));
+    expect(facts.find((fact) => fact.type === 'call' && fact.callName === 'dividir')).toMatchObject({
+      target: 'primeiro',
+    });
+    expect(unresolvedNames).toEqual([]);
   });
 
   it('returns deterministically sorted unresolved loaded names', () => {

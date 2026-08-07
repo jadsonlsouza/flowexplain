@@ -119,7 +119,7 @@ function visit(value, context, state) {
 function visitAssignment(statement, context, state) {
   const fields = fieldsOf(statement);
   const targets = statement.type === 'Assign' ? fields.targets || [] : [fields.target];
-  const targetNames = targets.map(nameOf).filter(Boolean);
+  const targetNames = targets.flatMap(assignmentTargetNames);
   targetNames.forEach((target) => state.assigned.add(target));
   emitNode(statement, context, state);
 
@@ -137,7 +137,7 @@ function visitAssignment(statement, context, state) {
       emitFact({
         type: 'accumulation',
         target,
-        sources: sourceNames(fields.value, target),
+        sources: sourceNames(fields.value),
         operator: augmentedOperator,
         form: 'augmented',
       }, statement, context, state);
@@ -149,7 +149,7 @@ function visitAssignment(statement, context, state) {
       emitFact({
         type: 'accumulation',
         target,
-        sources: sourceNames(fields.value, target),
+        sources: sourceNames(fields.value),
         operator,
         form: 'self_add',
       }, statement, context, state);
@@ -189,6 +189,7 @@ function visitCall(node, context, state) {
   emitFact({
     type: 'call',
     ...(callName ? { callName } : {}),
+    ...(context.target ? { target: context.target } : {}),
     ...(literalParts.length ? { outputText: literalParts.join(' ') } : {}),
   }, node, context, state);
   literalParts.forEach((outputText) => emitFact({ type: 'output_text', outputText }, node, context, state));
@@ -232,8 +233,24 @@ function isSelfReferentialBinaryAssignment(value, target) {
   return value?.type === 'BinOp' && nameOf(fields.left) === target && Boolean(canonicalOperator(fields.op));
 }
 
-function sourceNames(value, target) {
-  return [...new Set(collectNames(value).filter((name) => name !== target))];
+function sourceNames(value) {
+  return [...new Set(collectNames(value))];
+}
+
+function assignmentTargetNames(target) {
+  if (!isNode(target)) {
+    return [];
+  }
+  if (target.type === 'Name') {
+    return nameOf(target) ? [nameOf(target)] : [];
+  }
+  if (target.type === 'Tuple' || target.type === 'List') {
+    return (fieldsOf(target).elts || []).flatMap(assignmentTargetNames);
+  }
+  if (target.type === 'Starred') {
+    return assignmentTargetNames(fieldsOf(target).value);
+  }
+  return [];
 }
 
 function collectNames(value) {
