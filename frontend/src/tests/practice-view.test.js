@@ -325,6 +325,133 @@ describe('PracticeView', () => {
     examples: [],
   };
 
+  const legacySalesExercise = {
+    id: 'sales-acceptance',
+    title: 'Arrecadacao de vendas',
+    prompt: 'Leia valores ate receber zero e mostre o total arrecadado.',
+    mermaid: 'flowchart TD\nB[Entrada]\nC[Loop]\nD[Acumular]\nE[Saida]',
+    blocks: ['read', 'loop', 'accumulate', 'output'].map((id, index) => ({
+      id,
+      mermaidNodeId: ['B', 'C', 'D', 'E'][index],
+      label: ['Ler valor', 'Repetir enquanto houver valor', 'Somar valor', 'Mostrar total'][index],
+      kind: ['input', 'decision', 'process', 'output'][index],
+      rubric: { acceptedEvidence: [{ type: 'call', name: 'input' }] },
+      hint: 'Siga o fluxo de vendas.',
+    })),
+    examples: [],
+  };
+
+  const upgradedSalesExercise = {
+    ...legacySalesExercise,
+    blocks: [
+      {
+        ...legacySalesExercise.blocks[0],
+        rubric: {
+          allOf: [{ type: 'call', name: 'input', targetBind: 'sale' }],
+          anyOf: [],
+        },
+      },
+      {
+        ...legacySalesExercise.blocks[1],
+        rubric: {
+          allOf: [
+            { type: 'ast_node', node: 'While', bindNode: 'salesLoop' },
+            {
+              type: 'comparison',
+              name: '!=',
+              constant: 0,
+              variableRef: 'sale',
+              ownerRef: 'salesLoop',
+            },
+          ],
+          anyOf: [],
+        },
+      },
+      {
+        ...legacySalesExercise.blocks[2],
+        rubric: {
+          allOf: [
+            { type: 'assignment', targetBind: 'total', constant: 0 },
+            {
+              type: 'accumulation',
+              targetRef: 'total',
+              sourceRef: 'sale',
+              insideRef: 'salesLoop',
+              form: 'augmented',
+            },
+            {
+              type: 'call',
+              name: 'input',
+              targetRef: 'sale',
+              insideRef: 'salesLoop',
+            },
+          ],
+          anyOf: [],
+        },
+      },
+      {
+        ...legacySalesExercise.blocks[3],
+        rubric: {
+          allOf: [{ type: 'output_text', value: 'Total arrecadado:' }],
+          anyOf: [],
+        },
+      },
+    ],
+  };
+
+  // These fixtures mirror the JSON shape emitted by pyodideWorker.parseFlowTree.
+  const salesTrees = new Map([
+    [
+      'valor = int(input())\nif nota != 0:\n    print("ok")',
+      astModule([
+        astInputAssignment('valor', 1),
+        astControl('If', astComparison('nota', 'NotEq', 0, 2), [astPrint('ok', 3)], 2),
+      ]),
+    ],
+    [
+      'valor = int(input())\nwhile valor == 0:\n    pass',
+      astModule([
+        astInputAssignment('valor', 1),
+        astControl('While', astComparison('valor', 'Eq', 0, 2), [astNode('Pass', {}, 3)], 2),
+      ]),
+    ],
+    [
+      'valor = int(input())\nwhile valor != 1:\n    pass',
+      astModule([
+        astInputAssignment('valor', 1),
+        astControl('While', astComparison('valor', 'NotEq', 1, 2), [astNode('Pass', {}, 3)], 2),
+      ]),
+    ],
+    [
+      'valor = int(input())\nwhile outro != 0:\n    pass',
+      astModule([
+        astInputAssignment('valor', 1),
+        astControl('While', astComparison('outro', 'NotEq', 0, 2), [astNode('Pass', {}, 3)], 2),
+      ]),
+    ],
+    [
+      'x = int(input())\ntotal = 0\nwhile x != 0:\n    total += x\n    x = int(input())\nprint("Total arrecadado:", total)',
+      astModule([
+        astInputAssignment('x', 1),
+        astNode('Assign', {
+          targets: [astName('total', 2)],
+          value: astConstant(0, 2),
+        }, 2),
+        astControl('While', astComparison('x', 'NotEq', 0, 3), [
+          astNode('AugAssign', {
+            target: astName('total', 4),
+            op: astNode('Add', {}, 4),
+            value: astName('x', 4),
+          }, 4),
+          astInputAssignment('x', 5),
+        ], 3),
+        astNode('Expr', {
+          value: astCall('print', [astConstant('Total arrecadado:', 6), astName('total', 6)], 6),
+        }, 6),
+      ]),
+    ],
+  ]);
+
   it('upgrades legacy rubrics once and reevaluates the current code', async () => {
     const upgrade = createDeferred();
     const upgradedExercise = {
@@ -379,6 +506,62 @@ describe('PracticeView', () => {
     expect(workerClient.generateFlowTree).toHaveBeenCalledTimes(2);
     expect(workerClient.generateFlowTree).toHaveBeenLastCalledWith('number = int(input())');
     expect(wrapper.text()).toContain('1 de 1 blocos');
+  });
+
+  it('validates the complete sales flow exactly', async () => {
+    const api = {
+      getExercise: vi.fn(async () => legacySalesExercise),
+      regenerateRubrics: vi.fn(async () => upgradedSalesExercise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async (code) => {
+        if (code === 'while x != 0:') {
+          return { syntaxOk: false, error: 'expected an indented block na linha 1' };
+        }
+        return { syntaxOk: true, tree: salesTrees.get(code) || astModule() };
+      }),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'sales-acceptance', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="reference-flow"]').exists()).toBe(true);
+    expect(wrapper.findComponent(MermaidChart).props('code')).toBe(legacySalesExercise.mermaid);
+    await wrapper.get('[data-testid="upgrade-rubrics-button"]').trigger('click');
+    await flushPromises();
+    expect(api.regenerateRubrics).toHaveBeenCalledWith('sales-acceptance');
+
+    const editor = wrapper.get('textarea[aria-label="Código Python do aluno"]');
+    const cases = [
+      ['valor = int(input())\nif nota != 0:\n    print("ok")', ['read']],
+      ['valor = int(input())\nwhile valor == 0:\n    pass', ['read']],
+      ['valor = int(input())\nwhile valor != 1:\n    pass', ['read']],
+      ['valor = int(input())\nwhile outro != 0:\n    pass', ['read']],
+      [
+        'x = int(input())\ntotal = 0\nwhile x != 0:\n    total += x\n    x = int(input())\nprint("Total arrecadado:", total)',
+        ['read', 'loop', 'accumulate', 'output'],
+      ],
+    ];
+
+    for (const [code, completedBlockIds] of cases) {
+      await editor.setValue(code);
+      await flushPromises();
+      expect(wrapper.text()).toContain(`${completedBlockIds.length} de 4 blocos`);
+      expect(completedNodeIds(wrapper)).toEqual(
+        completedBlockIds.map((blockId) => ({ read: 'B', loop: 'C', accumulate: 'D', output: 'E' })[blockId]),
+      );
+    }
+
+    await editor.setValue('while x != 0:');
+    await flushPromises();
+    expect(wrapper.text()).toContain('expected an indented block na linha 1');
+    expect(completedNodeIds(wrapper)).toEqual(['B', 'C', 'D', 'E']);
   });
 
   it('shows progress and asks for hints with pending blocks', async () => {

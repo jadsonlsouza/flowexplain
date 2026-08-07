@@ -119,6 +119,82 @@ class RenamedRubricBlockAssistant(FakeAssistant):
         return {"blocks": [{**block, "label": "Outro passo"}]}
 
 
+class SalesRubricAssistant(FakeGenerator):
+    def regenerate_rubrics(self, exercise):
+        return {
+            "blocks": [
+                {
+                    "id": "read",
+                    "mermaidNodeId": "B",
+                    "label": "Ler valor",
+                    "kind": "input",
+                    "rubric": {
+                        "allOf": [{"type": "call", "name": "input", "targetBind": "sale"}],
+                        "anyOf": [],
+                    },
+                    "hint": "Leia o proximo valor.",
+                },
+                {
+                    "id": "loop",
+                    "mermaidNodeId": "C",
+                    "label": "Repetir enquanto houver valor",
+                    "kind": "decision",
+                    "rubric": {
+                        "allOf": [
+                            {"type": "ast_node", "node": "While", "bindNode": "salesLoop"},
+                            {
+                                "type": "comparison",
+                                "name": "!=",
+                                "constant": 0,
+                                "variableRef": "sale",
+                                "ownerRef": "salesLoop",
+                            },
+                        ],
+                        "anyOf": [],
+                    },
+                    "hint": "Compare o valor lido com zero.",
+                },
+                {
+                    "id": "accumulate",
+                    "mermaidNodeId": "D",
+                    "label": "Somar valor",
+                    "kind": "process",
+                    "rubric": {
+                        "allOf": [
+                            {"type": "assignment", "targetBind": "total", "constant": 0},
+                            {
+                                "type": "accumulation",
+                                "targetRef": "total",
+                                "sourceRef": "sale",
+                                "insideRef": "salesLoop",
+                                "form": "augmented",
+                            },
+                            {
+                                "type": "call",
+                                "name": "input",
+                                "targetRef": "sale",
+                                "insideRef": "salesLoop",
+                            },
+                        ],
+                        "anyOf": [],
+                    },
+                    "hint": "Atualize o total e leia novamente no laco.",
+                },
+                {
+                    "id": "output",
+                    "mermaidNodeId": "E",
+                    "label": "Mostrar total",
+                    "kind": "output",
+                    "rubric": {
+                        "allOf": [{"type": "output_text", "value": "Total arrecadado:"}],
+                        "anyOf": [],
+                    },
+                    "hint": "Mostre o total ao terminar.",
+                },
+            ]
+        }
+
+
 class InvalidStudentFlowAssistant(FakeAssistant):
     def generate_student_flow(self, exercise, student_code):
         return {"mermaid": "not a flowchart"}
@@ -174,6 +250,41 @@ def create_approved_exercise(client):
     ).get_json()["exercise"]
     client.post(f"/api/exercises/{created['id']}/approve")
     return created["id"]
+
+
+def legacy_sales_payload():
+    blocks = [
+        ("read", "B", "Ler valor", "input"),
+        ("loop", "C", "Repetir enquanto houver valor", "decision"),
+        ("accumulate", "D", "Somar valor", "process"),
+        ("output", "E", "Mostrar total", "output"),
+    ]
+    return {
+        "title": "Arrecadacao de vendas",
+        "subject": "Lacos",
+        "prompt": "Leia valores ate receber zero e mostre o total arrecadado.",
+        "referenceCode": (
+            "valor = int(input())\n"
+            "total = 0\n"
+            "while valor != 0:\n"
+            "    total += valor\n"
+            "    valor = int(input())\n"
+            "print(\"Total arrecadado:\", total)"
+        ),
+        "mermaid": "flowchart TD\nB[Entrada]\nC[Loop]\nD[Acumular]\nE[Saida]",
+        "blocks": [
+            {
+                "id": block_id,
+                "mermaidNodeId": node_id,
+                "label": label,
+                "kind": kind,
+                "rubric": {"acceptedEvidence": [{"type": "call", "name": "input"}]},
+                "hint": "Siga o fluxo de vendas.",
+            }
+            for block_id, node_id, label, kind in blocks
+        ],
+        "examples": [],
+    }
 
 
 def test_create_app_uses_configured_database_path(monkeypatch, tmp_path):
@@ -277,6 +388,56 @@ def test_regenerate_rubrics_updates_only_blocks(assistant_client):
         **before["generationPayload"],
         "blocks": updated["blocks"],
     }
+
+
+def test_regenerate_rubrics_persists_the_complete_sales_flow_contract(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": SalesRubricAssistant(),
+        }
+    )
+    sales_client = app.test_client()
+    store = app.extensions["exercise_store"]
+    exercise_id = store.create_draft(legacy_sales_payload())
+    store.approve_exercise(exercise_id)
+
+    before = sales_client.get(f"/api/exercises/{exercise_id}").get_json()["exercise"]
+    response = sales_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
+
+    assert response.status_code == 200
+    updated = response.get_json()["exercise"]
+    assert [block["id"] for block in updated["blocks"]] == ["read", "loop", "accumulate", "output"]
+    assert updated["blocks"][1]["rubric"]["allOf"][1] == {
+        "type": "comparison",
+        "name": "!=",
+        "constant": 0,
+        "variableRef": "sale",
+        "ownerRef": "salesLoop",
+    }
+    assert updated["blocks"][2]["rubric"]["allOf"][1:] == [
+        {
+            "type": "accumulation",
+            "targetRef": "total",
+            "sourceRef": "sale",
+            "insideRef": "salesLoop",
+            "form": "augmented",
+        },
+        {
+            "type": "call",
+            "name": "input",
+            "targetRef": "sale",
+            "insideRef": "salesLoop",
+        },
+    ]
+    assert updated["blocks"][3]["rubric"] == {
+        "allOf": [{"type": "output_text", "value": "Total arrecadado:"}],
+        "anyOf": [],
+    }
+    assert updated["generationPayload"] == {**before["generationPayload"], "blocks": updated["blocks"]}
+    assert sales_client.get(f"/api/exercises/{exercise_id}").get_json()["exercise"] == updated
 
 
 def test_regenerate_rubrics_returns_404_for_missing_exercise(assistant_client):
