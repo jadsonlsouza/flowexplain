@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest';
+import { extractAstFacts } from '../lib/astFacts.js';
+
+const node = (type, fields = {}, lineno, endLineno = lineno) => ({
+  type,
+  ...(lineno ? { lineno, endLineno } : {}),
+  fields,
+});
+
+const moduleNode = (body) => node('Module', { body });
+const name = (id, lineno) => node('Name', { id }, lineno);
+const constant = (value, lineno) => node('Constant', { value }, lineno);
+const call = (callName, args, lineno) => node('Call', {
+  func: name(callName, lineno),
+  args,
+  keywords: [],
+}, lineno);
+const attributeCall = (owner, callName, args, lineno) => node('Call', {
+  func: node('Attribute', { value: name(owner, lineno), attr: callName }, lineno),
+  args,
+  keywords: [],
+}, lineno);
+const assignInput = (target, lineno) => node('Assign', {
+  targets: [name(target, lineno)],
+  value: call('input', [], lineno),
+}, lineno);
+const assign = (target, value, lineno) => node('Assign', {
+  targets: [name(target, lineno)],
+  value,
+}, lineno);
+const augAssign = (target, operator, source, lineno) => node('AugAssign', {
+  target: name(target, lineno),
+  op: node(operator),
+  value: name(source, lineno),
+}, lineno);
+const selfAdd = (target, source, lineno) => assign(target, node('BinOp', {
+  left: name(target, lineno),
+  op: node('Add'),
+  right: name(source, lineno),
+}, lineno), lineno);
+const compareNameConstant = (target, operator, value, lineno) => node('Compare', {
+  left: name(target, lineno),
+  ops: [node(operator)],
+  comparators: [constant(value, lineno)],
+}, lineno);
+const whileNode = (test, body, lineno, endLineno = lineno) => node('While', {
+  test,
+  body,
+  orelse: [],
+}, lineno, endLineno);
+const ifNode = (test, body, lineno) => node('If', {
+  test,
+  body,
+  orelse: [],
+}, lineno);
+const expression = (value, lineno) => node('Expr', { value }, lineno);
+
+describe('extractAstFacts', () => {
+  it('keeps while comparison, constant, variable, and body ancestry together', () => {
+    const tree = moduleNode([
+      assignInput('valor', 1),
+      whileNode(compareNameConstant('valor', 'NotEq', 0, 2), [
+        augAssign('total', 'Add', 'valor', 3),
+        assignInput('valor', 4),
+      ], 2, 4),
+    ]);
+
+    const { facts } = extractAstFacts(tree);
+    const loop = facts.find((fact) => fact.type === 'ast_node' && fact.node === 'While');
+    const comparison = facts.find((fact) => fact.type === 'comparison');
+    const accumulation = facts.find((fact) => fact.type === 'accumulation');
+
+    expect(comparison).toMatchObject({ operator: '!=', target: 'valor', constant: 0, ownerId: loop.id, role: 'condition' });
+    expect(accumulation).toMatchObject({ target: 'total', sources: ['valor'], operator: '+=', form: 'augmented' });
+    expect(accumulation.ancestors).toContain(loop.id);
+  });
+
+  it('distinguishes an if comparison from a while comparison', () => {
+    const { facts } = extractAstFacts(moduleNode([
+      ifNode(compareNameConstant('nota', 'NotEq', 0, 2), [], 2),
+    ]));
+
+    expect(facts).toContainEqual(expect.objectContaining({ type: 'ast_node', node: 'If' }));
+    expect(facts).not.toContainEqual(expect.objectContaining({ type: 'ast_node', node: 'While' }));
+    expect(facts.find((fact) => fact.type === 'comparison')).toMatchObject({ operator: '!=', target: 'nota' });
+  });
+
+  it('emits assignments, calls, literal print text, and generic calls without changing identities', () => {
+    const { facts } = extractAstFacts(moduleNode([
+      assign('limite', constant(10, 1), 1),
+      expression(call('print', [constant('Resultado:', 2), name('limite', 2)], 2), 2),
+      expression(attributeCall('valores', 'append', [name('limite', 3)], 3), 3),
+      expression(call('calcular', [name('limite', 4)], 4), 4),
+    ]));
+
+    expect(facts).toContainEqual(expect.objectContaining({
+      type: 'assignment', target: 'limite', constant: 10,
+    }));
+    expect(facts).toContainEqual(expect.objectContaining({
+      type: 'call', callName: 'print', outputText: 'Resultado:', role: 'expression',
+    }));
+    expect(facts).toContainEqual(expect.objectContaining({ type: 'output_text', outputText: 'Resultado:' }));
+    expect(facts).toContainEqual(expect.objectContaining({ type: 'call', callName: 'append' }));
+    expect(facts).toContainEqual(expect.objectContaining({ type: 'call', callName: 'calcular' }));
+  });
+
+  it('keeps self-add distinct from augmented accumulation while preserving canonical operators', () => {
+    const { facts } = extractAstFacts(moduleNode([
+      selfAdd('total', 'valor', 1),
+      augAssign('total', 'Add', 'extra', 2),
+    ]));
+
+    expect(facts).toContainEqual(expect.objectContaining({
+      type: 'accumulation', target: 'total', sources: ['valor'], operator: '+', form: 'self_add',
+    }));
+    expect(facts).toContainEqual(expect.objectContaining({
+      type: 'accumulation', target: 'total', sources: ['extra'], operator: '+=', form: 'augmented',
+    }));
+    expect(facts).toContainEqual(expect.objectContaining({ type: 'operator', operator: '+' }));
+    expect(facts).toContainEqual(expect.objectContaining({ type: 'operator', operator: '+=' }));
+  });
+
+  it('returns deterministically sorted unresolved loaded names', () => {
+    const { unresolvedNames } = extractAstFacts(moduleNode([
+      assign('resultado', node('BinOp', {
+        left: name('zeta', 1), op: node('Add'), right: name('alfa', 1),
+      }, 1), 1),
+    ]));
+
+    expect(unresolvedNames).toEqual(['alfa', 'zeta']);
+  });
+});
