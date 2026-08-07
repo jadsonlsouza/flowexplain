@@ -34,6 +34,23 @@ class InvalidJsonGenerator:
 
 
 class FakeAssistant(FakeGenerator):
+    def regenerate_rubrics(self, exercise):
+        return {
+            "blocks": [
+                {
+                    "id": "read",
+                    "mermaidNodeId": "B",
+                    "label": "Ler número",
+                    "kind": "input",
+                    "rubric": {
+                        "allOf": [{"type": "call", "name": "input", "targetBind": "number"}],
+                        "anyOf": [],
+                    },
+                    "hint": "Leia o número.",
+                }
+            ]
+        }
+
     def create_hint(self, exercise, student_code, pending_blocks):
         return f"Dica para {pending_blocks[0]['label']}: pense na entrada."
 
@@ -80,6 +97,26 @@ class FakeAssistant(FakeGenerator):
 class MissingAIStudentFlowAssistant(FakeAssistant):
     def generate_student_flow(self, exercise, student_code):
         raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+
+
+class MissingAIRubricAssistant(FakeAssistant):
+    def regenerate_rubrics(self, exercise):
+        raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+
+
+class InvalidRubricAssistant(FakeAssistant):
+    def __init__(self, rubric):
+        self.rubric = rubric
+
+    def regenerate_rubrics(self, exercise):
+        block = super().regenerate_rubrics(exercise)["blocks"][0]
+        return {"blocks": [{**block, "rubric": self.rubric}]}
+
+
+class RenamedRubricBlockAssistant(FakeAssistant):
+    def regenerate_rubrics(self, exercise):
+        block = super().regenerate_rubrics(exercise)["blocks"][0]
+        return {"blocks": [{**block, "label": "Outro passo"}]}
 
 
 class InvalidStudentFlowAssistant(FakeAssistant):
@@ -211,6 +248,102 @@ def test_update_draft_before_approval(client):
 
     assert response.status_code == 200
     assert response.get_json()["exercise"]["title"] == "Leitura simples"
+
+
+def test_regenerate_rubrics_updates_only_blocks(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+    before = assistant_client.get(f"/api/exercises/{exercise_id}").get_json()["exercise"]
+
+    response = assistant_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
+
+    assert response.status_code == 200
+    updated = response.get_json()["exercise"]
+    assert updated["blocks"][0]["rubric"] == {
+        "allOf": [{"type": "call", "name": "input", "targetBind": "number"}],
+        "anyOf": [],
+    }
+    for field in (
+        "status",
+        "title",
+        "subject",
+        "prompt",
+        "referenceCode",
+        "mermaid",
+        "examples",
+        "approved_at",
+    ):
+        assert updated[field] == before[field]
+    assert updated["generationPayload"] == {
+        **before["generationPayload"],
+        "blocks": updated["blocks"],
+    }
+
+
+def test_regenerate_rubrics_returns_404_for_missing_exercise(assistant_client):
+    response = assistant_client.post("/api/exercises/missing/rubrics/regenerate")
+
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "rubric",
+    [
+        {"acceptedEvidence": [{"type": "call", "name": "input"}]},
+        {"allOf": [], "anyOf": []},
+        {"allOf": [{"type": "unknown"}], "anyOf": []},
+    ],
+)
+def test_regenerate_rubrics_returns_422_for_invalid_generated_rubrics(tmp_path, rubric):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": InvalidRubricAssistant(rubric),
+        }
+    )
+    invalid_client = app.test_client()
+    exercise_id = create_approved_exercise(invalid_client)
+
+    response = invalid_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
+
+    assert response.status_code == 422
+
+
+def test_regenerate_rubrics_rejects_changed_block_identity(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": RenamedRubricBlockAssistant(),
+        }
+    )
+    invalid_client = app.test_client()
+    exercise_id = create_approved_exercise(invalid_client)
+    before = invalid_client.get(f"/api/exercises/{exercise_id}").get_json()["exercise"]
+
+    response = invalid_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
+
+    assert response.status_code == 422
+    assert invalid_client.get(f"/api/exercises/{exercise_id}").get_json()["exercise"] == before
+
+
+def test_regenerate_rubrics_returns_503_when_ai_is_unconfigured(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": MissingAIRubricAssistant(),
+        }
+    )
+    missing_ai_client = app.test_client()
+    exercise_id = create_approved_exercise(missing_ai_client)
+
+    response = missing_ai_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
+
+    assert response.status_code == 503
 
 
 def test_update_draft_requires_complete_payload_without_erasing_existing_values(client):

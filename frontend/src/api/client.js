@@ -41,6 +41,13 @@ export class ApiClient {
     return data.exercise;
   }
 
+  async regenerateRubrics(exerciseId) {
+    const data = await this.request(`/api/exercises/${encodeURIComponent(exerciseId)}/rubrics/regenerate`, {
+      method: 'POST',
+    });
+    return data.exercise;
+  }
+
   async requestHint(exerciseId, payload) {
     return this.request(`/api/exercises/${encodeURIComponent(exerciseId)}/hint`, {
       method: 'POST',

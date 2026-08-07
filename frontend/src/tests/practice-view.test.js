@@ -325,6 +325,62 @@ describe('PracticeView', () => {
     examples: [],
   };
 
+  it('upgrades legacy rubrics once and reevaluates the current code', async () => {
+    const upgrade = createDeferred();
+    const upgradedExercise = {
+      ...exercise,
+      blocks: [
+        {
+          ...exercise.blocks[0],
+          rubric: {
+            allOf: [{ type: 'call', name: 'input', targetBind: 'number' }],
+            anyOf: [],
+          },
+        },
+      ],
+    };
+    const api = {
+      getExercise: vi.fn(async () => exercise),
+      regenerateRubrics: vi.fn(() => upgrade.promise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({
+        syntaxOk: true,
+        tree: astModule([astInputAssignment('number', 1)]),
+      })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    const editor = wrapper.get('textarea[aria-label="Código Python do aluno"]');
+    await editor.setValue('number = int(input())');
+    await flushPromises();
+
+    expect(api.regenerateRubrics).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="upgrade-rubrics-button"]').text()).toBe('Atualizar critérios');
+
+    await wrapper.get('[data-testid="upgrade-rubrics-button"]').trigger('click');
+
+    expect(api.regenerateRubrics).toHaveBeenCalledWith('e1');
+    expect(wrapper.get('[data-testid="upgrade-rubrics-button"]').text()).toBe('Atualizando...');
+    expect(wrapper.get('[data-testid="upgrade-rubrics-button"]').attributes('disabled')).toBeDefined();
+
+    upgrade.resolve(upgradedExercise);
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="upgrade-rubrics-button"]').exists()).toBe(false);
+    expect(workerClient.generateFlowTree).toHaveBeenCalledTimes(2);
+    expect(workerClient.generateFlowTree).toHaveBeenLastCalledWith('number = int(input())');
+    expect(wrapper.text()).toContain('1 de 1 blocos');
+  });
+
   it('shows progress and asks for hints with pending blocks', async () => {
     const api = {
       getExercise: vi.fn(async () => exercise),

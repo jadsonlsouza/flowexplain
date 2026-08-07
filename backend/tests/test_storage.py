@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from flow_live import storage
@@ -35,6 +37,30 @@ def sample_payload():
     }
 
 
+def precise_blocks():
+    return [
+        {
+            "id": "read_number",
+            "mermaidNodeId": "B",
+            "label": "Ler número",
+            "kind": "input",
+            "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
+            "hint": "Leia o valor informado.",
+        },
+        {
+            "id": "sum_even",
+            "mermaidNodeId": "C",
+            "label": "Somar pares",
+            "kind": "process",
+            "rubric": {
+                "allOf": [{"type": "operator", "name": "+="}],
+                "anyOf": [],
+            },
+            "hint": "Acumule somente os valores pares.",
+        },
+    ]
+
+
 def test_create_get_approve_and_list_exercise(tmp_path):
     store = ExerciseStore(tmp_path / "db.sqlite")
 
@@ -70,6 +96,52 @@ def test_update_draft_replaces_blocks_and_examples(tmp_path):
     assert saved["title"] == "Somar números pares"
     assert len(saved["blocks"]) == 1
     assert saved["examples"] == []
+
+
+def test_replace_blocks_preserves_approved_exercise_content(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = store.create_draft(sample_payload())
+    exercise = store.approve_exercise(exercise_id)
+
+    updated = store.replace_blocks(exercise_id, precise_blocks())
+
+    assert updated["blocks"] == precise_blocks()
+    for field in (
+        "status",
+        "title",
+        "prompt",
+        "referenceCode",
+        "mermaid",
+        "created_at",
+        "updated_at",
+        "approved_at",
+        "subject",
+        "examples",
+    ):
+        assert updated[field] == exercise[field]
+    assert updated["generationPayload"] == {
+        **exercise["generationPayload"],
+        "blocks": precise_blocks(),
+    }
+
+
+def test_replace_blocks_rolls_back_all_changes_when_an_insert_fails(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = store.create_draft(sample_payload())
+    original = store.get_exercise(exercise_id)
+    duplicate_blocks = [precise_blocks()[0], precise_blocks()[0]]
+
+    with pytest.raises(sqlite3.IntegrityError):
+        store.replace_blocks(exercise_id, duplicate_blocks)
+
+    assert store.get_exercise(exercise_id) == original
+
+
+def test_replace_blocks_raises_for_missing_exercise(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+
+    with pytest.raises(KeyError, match="Exercise not found."):
+        store.replace_blocks("missing", precise_blocks())
 
 
 def test_get_exercise_normalizes_saved_input_and_output_node_shapes(tmp_path):

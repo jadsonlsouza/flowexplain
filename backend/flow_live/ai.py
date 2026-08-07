@@ -11,6 +11,24 @@ class MissingAIConfiguration(RuntimeError):
     pass
 
 
+STRUCTURAL_RUBRIC_CONTRACT = """
+rubric deve ser sempre um objeto JSON com allOf e anyOf. allOf contém requisitos simultaneamente obrigatórios. anyOf contém grupos completos de alternativas; só use alternativas quando forem explicitamente equivalentes no código gabarito.
+Cada requisito precisa usar exatamente um destes formatos:
+- ast_node: {"type":"ast_node","node":"While","bindNode":"sales_loop","insideRef":"outer_loop","role":"condition"}
+- comparison: {"type":"comparison","name":"!=","constant":0,"variableBind":"sale","variableRef":"sale","ownerRef":"sales_loop","insideRef":"sales_loop"}
+- call: {"type":"call","name":"input","targetBind":"sale","targetRef":"sale","insideRef":"sales_loop","role":"update"}
+- assignment: {"type":"assignment","targetBind":"total","targetRef":"total","constant":0,"insideRef":"sales_loop"}
+- accumulation: {"type":"accumulation","targetBind":"total","targetRef":"total","sourceBind":"sale","sourceRef":"sale","insideRef":"sales_loop","form":"self_add"}
+- operator: {"type":"operator","name":"+=","insideRef":"sales_loop"}
+- output_text: {"type":"output_text","value":"Total"}
+While, For e If nunca são equivalentes. == e != nunca são equivalentes. Os nomes das variáveis podem mudar, mas as relações de destino, origem, proprietário e escopo precisam permanecer consistentes por meio de Bind e Ref.
+Exemplo completo de rubrica para o ciclo de vendas:
+{"allOf":[{"type":"ast_node","node":"While","bindNode":"sales_loop"},{"type":"comparison","name":"!=","constant":0,"variableBind":"sale","ownerRef":"sales_loop"}],"anyOf":[]}
+Um bloco não pode usar uma chamada, atribuição ou comparação genérica isolada quando o código gabarito fornece estrutura, operandos, escopo ou relações entre variáveis.
+Todo bloco Mermaid que não seja Início ou Fim deve ter pelo menos um requisito estrutural válido em allOf ou em um grupo allOf de anyOf. Nunca retorne rubric como texto, lista solta, acceptedEvidence ou explicação.
+""".strip()
+
+
 def build_exercise_generation_messages(prompt, reference_code, subject, examples):
     system = """
 Você é um tutor de programação Python e gerador de exercícios interativos.
@@ -46,25 +64,43 @@ O JSON deve conter title, subject, prompt, referenceCode, mermaid, blocks e exam
 Cada bloco deve conter id, mermaidNodeId, label, kind, rubric e hint.
 Todo nó de ação, decisão, entrada ou saída do Mermaid deve ter exatamente um bloco em blocks com mermaidNodeId correspondente.
 Somente os nós de Início e Fim podem ficar fora de blocks.
-rubric deve ser sempre um objeto JSON com allOf e anyOf. allOf contém requisitos simultaneamente obrigatórios. anyOf contém grupos completos de alternativas; só use alternativas quando forem explicitamente equivalentes no código gabarito.
-Cada requisito precisa usar exatamente um destes formatos:
-- ast_node: {"type":"ast_node","node":"While","bindNode":"sales_loop","insideRef":"outer_loop","role":"condition"}
-- comparison: {"type":"comparison","name":"!=","constant":0,"variableBind":"sale","variableRef":"sale","ownerRef":"sales_loop","insideRef":"sales_loop"}
-- call: {"type":"call","name":"input","targetBind":"sale","targetRef":"sale","insideRef":"sales_loop","role":"update"}
-- assignment: {"type":"assignment","targetBind":"total","targetRef":"total","constant":0,"insideRef":"sales_loop"}
-- accumulation: {"type":"accumulation","targetBind":"total","targetRef":"total","sourceBind":"sale","sourceRef":"sale","insideRef":"sales_loop","form":"self_add"}
-- operator: {"type":"operator","name":"+=","insideRef":"sales_loop"}
-- output_text: {"type":"output_text","value":"Total"}
-While, For e If nunca são equivalentes. == e != nunca são equivalentes. Os nomes das variáveis podem mudar, mas as relações de destino, origem, proprietário e escopo precisam permanecer consistentes por meio de Bind e Ref.
-Exemplo completo de rubrica para o ciclo de vendas:
-{"allOf":[{"type":"ast_node","node":"While","bindNode":"sales_loop"},{"type":"comparison","name":"!=","constant":0,"variableBind":"sale","ownerRef":"sales_loop"}],"anyOf":[{"allOf":[{"type":"operator","name":"+="}]},{"allOf":[{"type":"accumulation","form":"self_add"}]}]}
-Todo bloco Mermaid que não seja Início ou Fim deve ter pelo menos um requisito estrutural válido em allOf ou em um grupo allOf de anyOf. Nunca retorne rubric como texto, lista solta, acceptedEvidence ou explicação.
-""".strip()
+__STRUCTURAL_RUBRIC_CONTRACT__
+""".replace("__STRUCTURAL_RUBRIC_CONTRACT__", STRUCTURAL_RUBRIC_CONTRACT).strip()
     user = {
         "subject": subject,
         "prompt": prompt,
         "referenceCode": reference_code,
         "examples": examples,
+    }
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
+    ]
+
+
+def build_rubric_upgrade_messages(exercise):
+    system = f"""
+Você é um tutor de programação Python. Atualize as rubricas estruturais de um exercício legado.
+Responda exclusivamente com JSON válido contendo apenas blocks.
+Retorne todos os blocos recebidos, na mesma ordem, preservando exatamente id, mermaidNodeId, label e kind.
+Cada bloco deve conter id, mermaidNodeId, label, kind, rubric e uma dica curta em hint que não entregue a resposta.
+
+CONTRATO ESTRUTURAL
+{STRUCTURAL_RUBRIC_CONTRACT}
+""".strip()
+    blocks = [
+        {
+            "id": block.get("id"),
+            "mermaidNodeId": block.get("mermaidNodeId"),
+            "label": block.get("label"),
+            "kind": block.get("kind"),
+        }
+        for block in exercise.get("blocks", [])
+    ]
+    user = {
+        "referenceCode": exercise.get("referenceCode", ""),
+        "mermaid": exercise.get("mermaid", ""),
+        "blocks": blocks,
     }
     return [
         {"role": "system", "content": system},
@@ -204,6 +240,17 @@ class OpenAIAssistantService:
             response_format={"type": "json_object"},
             messages=build_exercise_generation_messages(prompt, reference_code, subject, examples),
             temperature=0.3,
+        )
+        return json.loads(response.choices[0].message.content)
+
+    def regenerate_rubrics(self, exercise):
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format={"type": "json_object"},
+            messages=build_rubric_upgrade_messages(exercise),
+            temperature=0.2,
         )
         return json.loads(response.choices[0].message.content)
 

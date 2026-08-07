@@ -6,6 +6,7 @@ from flow_live.ai import (
     MissingAIConfiguration,
     OpenAIAssistantService,
     build_exercise_generation_messages,
+    build_rubric_upgrade_messages,
     build_student_flow_messages,
 )
 
@@ -73,9 +74,59 @@ def test_generation_prompt_keeps_flow_explain_mermaid_rules():
     assert (
         '{"allOf":[{"type":"ast_node","node":"While","bindNode":"sales_loop"},'
         '{"type":"comparison","name":"!=","constant":0,"variableBind":"sale",'
-        '"ownerRef":"sales_loop"}],"anyOf":[{"allOf":[{"type":"operator",'
-        '"name":"+="}]},{"allOf":[{"type":"accumulation","form":"self_add"}]}]}'
+        '"ownerRef":"sales_loop"}],"anyOf":[]}'
     ) in system_prompt
+
+
+def test_rubric_upgrade_prompt_reuses_the_strict_structural_contract():
+    generation_prompt = build_exercise_generation_messages(
+        prompt="Leia vendas ate zero.",
+        reference_code="sale = int(input())\nwhile sale != 0:\n    sale = int(input())",
+        subject="Repeticao",
+        examples=[],
+    )[0]["content"]
+
+    messages = build_rubric_upgrade_messages(exercise_fixture())
+    system_prompt = messages[0]["content"]
+
+    structural_rules = [
+        "allOf contém requisitos simultaneamente obrigatórios",
+        "anyOf contém grupos completos de alternativas",
+        "While, For e If nunca são equivalentes",
+        "== e != nunca são equivalentes",
+        "nomes das variáveis podem mudar",
+        "ownerRef",
+        "insideRef",
+    ]
+    for rule in structural_rules:
+        assert rule in generation_prompt
+        assert rule in system_prompt
+    assert (
+        '{"allOf":[{"type":"ast_node","node":"While","bindNode":"sales_loop"},'
+        '{"type":"comparison","name":"!=","constant":0,"variableBind":"sale",'
+        '"ownerRef":"sales_loop"}],"anyOf":[]}'
+    ) in system_prompt
+    assert "chamada, atribuição ou comparação genérica isolada" in system_prompt
+    assert "Todo bloco Mermaid que não seja Início ou Fim" in system_prompt
+
+
+def test_rubric_upgrade_payload_contains_only_reference_flow_and_block_identity():
+    messages = build_rubric_upgrade_messages(exercise_fixture())
+
+    user_payload = json.loads(messages[1]["content"])
+
+    assert user_payload == {
+        "referenceCode": exercise_fixture()["referenceCode"],
+        "mermaid": exercise_fixture()["mermaid"],
+        "blocks": [
+            {
+                "id": "read_note",
+                "mermaidNodeId": "B",
+                "label": "Ler nota",
+                "kind": "input",
+            }
+        ],
+    }
 
 
 def test_student_flow_prompt_uses_reference_flow_but_not_reference_code():
@@ -155,6 +206,37 @@ def test_openai_service_parses_generation_json():
 
     assert payload["title"] == "Dobro"
     assert payload["blocks"][0]["id"] == "read"
+
+
+def test_openai_service_regenerates_rubrics_as_json():
+    content = json.dumps(
+        {
+            "blocks": [
+                {
+                    "id": "read_note",
+                    "mermaidNodeId": "B",
+                    "label": "Ler nota",
+                    "kind": "input",
+                    "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
+                    "hint": "Leia a nota.",
+                }
+            ]
+        }
+    )
+    client = FakeClient(content)
+    service = OpenAIAssistantService(api_key="test", model="gpt-4o", client=client)
+
+    payload = service.regenerate_rubrics(exercise_fixture())
+
+    assert payload["blocks"][0]["rubric"]["allOf"][0]["name"] == "input"
+    assert client.chat.completions.calls == [
+        {
+            "model": "gpt-4o",
+            "response_format": {"type": "json_object"},
+            "messages": build_rubric_upgrade_messages(exercise_fixture()),
+            "temperature": 0.2,
+        }
+    ]
 
 
 def test_openai_service_generates_student_flow_as_json():

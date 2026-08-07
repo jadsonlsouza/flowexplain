@@ -145,6 +145,24 @@ class ExerciseStore:
             ).fetchall()
         return serialize_exercise(row, blocks, examples)
 
+    def replace_blocks(self, exercise_id, blocks):
+        with self.connect() as conn:
+            current = conn.execute(
+                "select generation_payload_json from exercises where id = ?",
+                (exercise_id,),
+            ).fetchone()
+            if current is None:
+                raise KeyError("Exercise not found.")
+
+            generation_payload = json.loads(current["generation_payload_json"])
+            generation_payload["blocks"] = blocks
+            self._replace_block_rows(conn, exercise_id, blocks)
+            conn.execute(
+                "update exercises set generation_payload_json = ? where id = ?",
+                (json.dumps(generation_payload, ensure_ascii=False), exercise_id),
+            )
+        return self.get_exercise(exercise_id)
+
     def list_subjects(self):
         with self.connect() as conn:
             rows = conn.execute(
@@ -210,27 +228,9 @@ class ExerciseStore:
         )
 
     def _replace_children(self, conn, exercise_id, payload):
-        conn.execute("delete from flow_blocks where exercise_id = ?", (exercise_id,))
+        self._replace_block_rows(conn, exercise_id, payload.get("blocks", []))
         conn.execute("delete from test_examples where exercise_id = ?", (exercise_id,))
-        for index, block in enumerate(payload.get("blocks", [])):
-            conn.execute(
-                """
-                insert into flow_blocks (
-                    id, exercise_id, mermaid_node_id, label, kind, sort_order, rubric_json, hint
-                )
-                values (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    block["id"],
-                    exercise_id,
-                    block["mermaidNodeId"],
-                    block["label"],
-                    block["kind"],
-                    index,
-                    json.dumps(block["rubric"], ensure_ascii=False),
-                    block["hint"],
-                ),
-            )
+
         for index, example in enumerate(payload.get("examples", [])):
             conn.execute(
                 """
@@ -247,6 +247,28 @@ class ExerciseStore:
                     example.get("expected_stdout", ""),
                     1 if example.get("is_suggested", True) else 0,
                     index,
+                ),
+            )
+
+    def _replace_block_rows(self, conn, exercise_id, blocks):
+        conn.execute("delete from flow_blocks where exercise_id = ?", (exercise_id,))
+        for index, block in enumerate(blocks):
+            conn.execute(
+                """
+                insert into flow_blocks (
+                    id, exercise_id, mermaid_node_id, label, kind, sort_order, rubric_json, hint
+                )
+                values (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    block["id"],
+                    exercise_id,
+                    block["mermaidNodeId"],
+                    block["label"],
+                    block["kind"],
+                    index,
+                    json.dumps(block["rubric"], ensure_ascii=False),
+                    block["hint"],
                 ),
             )
 

@@ -47,4 +47,21 @@ describe('ApiClient', () => {
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ studentCode: 'print(1)' }) }),
     );
   });
+
+  it('regenerates rubrics for an exercise', async () => {
+    const exercise = { id: 'e 1', blocks: [] };
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ exercise }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    const updated = await client.regenerateRubrics('e 1');
+
+    expect(updated).toEqual(exercise);
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:4000/api/exercises/e%201/rubrics/regenerate',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
 });

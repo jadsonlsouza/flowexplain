@@ -31,6 +31,7 @@ const hint = ref('');
 const finalReview = ref('');
 const hintLoading = ref(false);
 const reviewLoading = ref(false);
+const rubricUpgradeLoading = ref(false);
 const running = ref(false);
 const activeNode = ref(null);
 const validation = ref({ completedBlockIds: [], completedNodeIds: [], pendingBlockIds: [], error: '' });
@@ -39,6 +40,9 @@ let analyzeRequestId = 0;
 
 const totalBlocks = computed(() => exercise.value?.blocks?.length || 0);
 const completedCount = computed(() => validation.value.completedBlockIds.length);
+const needsRubricUpgrade = computed(() =>
+  exercise.value?.blocks?.some((block) => block.rubric?.legacy || !block.rubric?.allOf),
+);
 
 function keepProgressWithError(message) {
   validation.value = {
@@ -55,7 +59,7 @@ onMounted(async () => {
   });
 });
 
-watch(studentCode, async (code) => {
+async function analyzeStudentCode(code) {
   if (!exercise.value) {
     return;
   }
@@ -84,7 +88,30 @@ watch(studentCode, async (code) => {
       ...extractAstFacts(parsed.tree),
     });
   }
-});
+}
+
+watch(studentCode, analyzeStudentCode);
+
+async function upgradeRubrics() {
+  if (!exercise.value) {
+    return;
+  }
+
+  rubricUpgradeLoading.value = true;
+
+  try {
+    exercise.value = await props.api.regenerateRubrics(exercise.value.id);
+    validation.value = {
+      completedBlockIds: [],
+      completedNodeIds: [],
+      pendingBlockIds: [],
+      error: '',
+    };
+    await analyzeStudentCode(studentCode.value);
+  } finally {
+    rubricUpgradeLoading.value = false;
+  }
+}
 
 function loadFirstExample() {
   const example = exercise.value?.examples?.[0];
@@ -154,7 +181,19 @@ onBeforeUnmount(() => {
           <p class="eyebrow">Fluxograma vivo</p>
           <h2>{{ exercise?.title || 'Carregando...' }}</h2>
         </div>
-        <strong>{{ completedCount }} de {{ totalBlocks }} blocos</strong>
+        <div class="stack">
+          <strong>{{ completedCount }} de {{ totalBlocks }} blocos</strong>
+          <button
+            v-if="needsRubricUpgrade"
+            data-testid="upgrade-rubrics-button"
+            class="button secondary"
+            type="button"
+            :disabled="rubricUpgradeLoading"
+            @click="upgradeRubrics"
+          >
+            {{ rubricUpgradeLoading ? 'Atualizando...' : 'Atualizar critérios' }}
+          </button>
+        </div>
       </div>
 
       <div data-testid="reference-flow">

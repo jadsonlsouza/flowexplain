@@ -163,6 +163,55 @@ def create_app(test_config=None):
             return jsonify({"error": "Exercise not found."}), 404
         return jsonify({"exercise": exercise})
 
+    @app.post("/api/exercises/<exercise_id>/rubrics/regenerate")
+    def regenerate_rubrics(exercise_id):
+        exercise = store.get_exercise(exercise_id)
+        if exercise is None:
+            return jsonify({"error": "Exercise not found."}), 404
+
+        try:
+            generated = assistant.regenerate_rubrics(exercise)
+            if not isinstance(generated, dict):
+                raise GeneratedPayloadError("Generated payload must be a JSON object.")
+            generated_blocks = generated.get("blocks")
+            identity_fields = ("id", "mermaidNodeId", "label", "kind")
+            if not isinstance(generated_blocks, list) or any(
+                not isinstance(block, dict) for block in generated_blocks
+            ):
+                raise GeneratedPayloadError("blocks must contain block objects.")
+            generated_identity = [
+                {field: block.get(field) for field in identity_fields}
+                for block in generated_blocks
+            ]
+            existing_identity = [
+                {field: block.get(field) for field in identity_fields}
+                for block in exercise["blocks"]
+            ]
+            if generated_identity != existing_identity:
+                raise GeneratedPayloadError("Generated blocks must preserve identity, label, kind, and order.")
+            normalized = normalize_generated_payload(
+                {
+                    **exercise["generationPayload"],
+                    "title": exercise["title"],
+                    "subject": exercise["subject"]["name"],
+                    "prompt": exercise["prompt"],
+                    "referenceCode": exercise["referenceCode"],
+                    "mermaid": exercise["mermaid"],
+                    "blocks": generated_blocks,
+                },
+                fallback_prompt=exercise["prompt"],
+                fallback_code=exercise["referenceCode"],
+            )
+            updated = store.replace_blocks(exercise_id, normalized["blocks"])
+        except MissingAIConfiguration as exc:
+            return jsonify({"error": str(exc)}), 503
+        except json.JSONDecodeError:
+            return jsonify({"error": "AI response was not valid JSON."}), 422
+        except GeneratedPayloadError as exc:
+            return jsonify({"error": str(exc)}), 422
+
+        return jsonify({"exercise": updated})
+
     @app.post("/api/exercises/<exercise_id>/student-flow")
     def generate_student_flow(exercise_id):
         exercise = store.get_exercise(exercise_id)
