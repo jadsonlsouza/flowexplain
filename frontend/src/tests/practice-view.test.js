@@ -24,6 +24,43 @@ function createDeferred() {
   return { promise, resolve, reject };
 }
 
+const astNode = (type, fields = {}, lineno = 1, endLineno = lineno) => ({
+  type,
+  lineno,
+  endLineno,
+  fields,
+});
+
+const astName = (id, lineno) => astNode('Name', { id }, lineno);
+const astConstant = (value, lineno) => astNode('Constant', { value }, lineno);
+const astCall = (name, args, lineno) => astNode('Call', {
+  func: astName(name, lineno),
+  args,
+  keywords: [],
+}, lineno);
+const astInputAssignment = (target, lineno) => astNode('Assign', {
+  targets: [astName(target, lineno)],
+  value: astCall('int', [astCall('input', [], lineno)], lineno),
+}, lineno);
+const astComparison = (target, operator, constant, lineno) => astNode('Compare', {
+  left: astName(target, lineno),
+  ops: [astNode(operator, {}, lineno)],
+  comparators: [astConstant(constant, lineno)],
+}, lineno);
+const astPrint = (text, lineno) => astNode('Expr', {
+  value: astCall('print', [astConstant(text, lineno)], lineno),
+}, lineno);
+const astControl = (type, test, body, lineno) => astNode(type, {
+  test,
+  body,
+  orelse: [],
+}, lineno, lineno + body.length);
+const astModule = (body = []) => astNode('Module', { body }, 1, body.length || 1);
+
+function completedNodeIds(wrapper) {
+  return wrapper.findComponent(MermaidChart).props('completedNodeIds');
+}
+
 describe('App teacher workflow', () => {
   beforeEach(() => {
     mockApi = {
@@ -237,6 +274,57 @@ describe('PracticeView', () => {
     examples: [{ label: 'Cinco', stdin: '5\n', expected_stdout: '10\n' }],
   };
 
+  const preciseSalesExercise = {
+    id: 'sales-1',
+    title: 'Vendas',
+    prompt: 'Leia vendas ate receber zero.',
+    mermaid: 'flowchart TD\nB[Entrada]\nC[Loop]\nD[Acumular]\nE[Saida]',
+    blocks: [
+      {
+        id: 'read-sale',
+        mermaidNodeId: 'B',
+        rubric: {
+          allOf: [{ type: 'call', name: 'input', targetBind: 'sale' }],
+          anyOf: [],
+        },
+      },
+      {
+        id: 'loop-sales',
+        mermaidNodeId: 'C',
+        rubric: {
+          allOf: [
+            { type: 'ast_node', node: 'While', bindNode: 'salesLoop' },
+            {
+              type: 'comparison',
+              name: '!=',
+              constant: 0,
+              variableRef: 'sale',
+              ownerRef: 'salesLoop',
+            },
+          ],
+          anyOf: [],
+        },
+      },
+      {
+        id: 'initialize-total',
+        mermaidNodeId: 'D',
+        rubric: {
+          allOf: [{ type: 'assignment', targetBind: 'total', constant: 0 }],
+          anyOf: [],
+        },
+      },
+      {
+        id: 'show-total',
+        mermaidNodeId: 'E',
+        rubric: {
+          allOf: [{ type: 'output_text', value: 'Total:' }],
+          anyOf: [],
+        },
+      },
+    ],
+    examples: [],
+  };
+
   it('shows progress and asks for hints with pending blocks', async () => {
     const api = {
       getExercise: vi.fn(async () => exercise),
@@ -244,7 +332,7 @@ describe('PracticeView', () => {
       requestFinalReview: vi.fn(async () => ({ feedback: 'Boa solução.' })),
     };
     const workerClient = {
-      analyzeCode: vi.fn(async () => ({ syntaxOk: true, calls: [], astNodes: [], operators: [] })),
+      generateFlowTree: vi.fn(async () => ({ syntaxOk: true, tree: astModule() })),
       runCode: vi.fn(async () => ({ stdout: '', stderr: '', timedOut: false })),
       terminate: vi.fn(),
     };
@@ -274,8 +362,7 @@ describe('PracticeView', () => {
       generateStudentFlow: vi.fn(),
     };
     const workerClient = {
-      analyzeCode: vi.fn(async () => ({ syntaxOk: true, calls: [], astNodes: [], operators: [] })),
-      generateFlowTree: vi.fn(),
+      generateFlowTree: vi.fn(async () => ({ syntaxOk: true, tree: astModule([astPrint('10', 1)]) })),
       runCode: vi.fn(),
       terminate: vi.fn(),
     };
@@ -300,7 +387,7 @@ describe('PracticeView', () => {
       requestFinalReview: vi.fn(),
     };
     const workerClient = {
-      analyzeCode: vi.fn(async () => {
+      generateFlowTree: vi.fn(async () => {
         throw new Error('Falha no analisador Python.');
       }),
       runCode: vi.fn(),
@@ -318,6 +405,146 @@ describe('PracticeView', () => {
 
     expect(wrapper.text()).toContain('Falha no analisador Python.');
     expect(wrapper.text()).toContain('0 de 1 blocos');
+  });
+
+  it('keeps the while block pending for an if with an unrelated variable', async () => {
+    const api = {
+      getExercise: vi.fn(async () => preciseSalesExercise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({
+        syntaxOk: true,
+        tree: astModule([
+          astInputAssignment('valor', 1),
+          astControl('If', astComparison('nota', 'NotEq', 0, 2), [astPrint('ok', 3)], 2),
+        ]),
+      })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'sales-1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue(
+      'valor = int(input())\nif nota != 0:\n    print("ok")',
+    );
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('1 de 4 blocos');
+    expect(completedNodeIds(wrapper)).toEqual(['B']);
+  });
+
+  it('advances the exact while block for a bound while x != 0 condition', async () => {
+    const api = {
+      getExercise: vi.fn(async () => preciseSalesExercise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({
+        syntaxOk: true,
+        tree: astModule([
+          astInputAssignment('x', 1),
+          astControl('While', astComparison('x', 'NotEq', 0, 2), [astPrint('ok', 3)], 2),
+        ]),
+      })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'sales-1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue(
+      'x = int(input())\nwhile x != 0:\n    print("ok")',
+    );
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('2 de 4 blocos');
+    expect(completedNodeIds(wrapper)).toEqual(['B', 'C']);
+  });
+
+  it('preserves exact completed nodes after a syntax error', async () => {
+    const api = {
+      getExercise: vi.fn(async () => preciseSalesExercise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn()
+        .mockResolvedValueOnce({
+          syntaxOk: true,
+          tree: astModule([
+            astInputAssignment('x', 1),
+            astControl('While', astComparison('x', 'NotEq', 0, 2), [astPrint('ok', 3)], 2),
+          ]),
+        })
+        .mockResolvedValueOnce({
+          syntaxOk: false,
+          error: 'expected an indented block na linha 2',
+        }),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'sales-1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue(
+      'x = int(input())\nwhile x != 0:\n    print("ok")',
+    );
+    await flushPromises();
+    await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue('while x != 0:');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('expected an indented block na linha 2');
+    expect(completedNodeIds(wrapper)).toEqual(['B', 'C']);
+  });
+
+  it('returns every block to pending when the editor is cleared', async () => {
+    const api = {
+      getExercise: vi.fn(async () => preciseSalesExercise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn()
+        .mockResolvedValueOnce({
+          syntaxOk: true,
+          tree: astModule([
+            astInputAssignment('x', 1),
+            astControl('While', astComparison('x', 'NotEq', 0, 2), [astPrint('ok', 3)], 2),
+          ]),
+        })
+        .mockResolvedValueOnce({ syntaxOk: true, tree: astModule() }),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'sales-1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue(
+      'x = int(input())\nwhile x != 0:\n    print("ok")',
+    );
+    await flushPromises();
+    await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue('');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('0 de 4 blocos');
+    expect(completedNodeIds(wrapper)).toEqual([]);
+    expect(workerClient.generateFlowTree).toHaveBeenLastCalledWith('');
   });
 
   it('keeps the last valid progress while the student is typing incomplete Python', async () => {
@@ -355,19 +582,10 @@ describe('PracticeView', () => {
       requestFinalReview: vi.fn(),
     };
     const workerClient = {
-      analyzeCode: vi.fn()
+      generateFlowTree: vi.fn()
         .mockResolvedValueOnce({
           syntaxOk: true,
-          facts: [
-            { id: 'fact-input-note', type: 'call', callName: 'input', target: 'nota', ancestors: [] },
-            {
-              id: 'fact-input-comment',
-              type: 'call',
-              callName: 'input',
-              target: 'comentario',
-              ancestors: [],
-            },
-          ],
+          tree: astModule([astInputAssignment('nota', 1), astInputAssignment('comentario', 2)]),
         })
         .mockResolvedValueOnce({
           syntaxOk: false,

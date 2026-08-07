@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import MermaidChart from '../components/MermaidChart.vue';
 import PythonEditor from '../components/PythonEditor.vue';
 import StudentFlowPanel from '../components/StudentFlowPanel.vue';
+import { extractAstFacts } from '../lib/astFacts.js';
 import { evaluateBlocks } from '../lib/liveValidator.js';
 import { createWorkerClient } from '../lib/pyodideWorkerClient.js';
 
@@ -50,9 +51,7 @@ onMounted(async () => {
   exercise.value = await props.api.getExercise(props.exerciseId);
   validation.value = evaluateBlocks(exercise.value.blocks || [], {
     syntaxOk: true,
-    calls: [],
-    astNodes: [],
-    operators: [],
+    facts: [],
   });
 });
 
@@ -63,10 +62,10 @@ watch(studentCode, async (code) => {
 
   const requestId = analyzeRequestId + 1;
   analyzeRequestId = requestId;
-  let features;
+  let parsed;
 
   try {
-    features = await worker.analyzeCode(code);
+    parsed = await worker.generateFlowTree(code);
   } catch (err) {
     if (requestId !== analyzeRequestId) {
       return;
@@ -76,11 +75,14 @@ watch(studentCode, async (code) => {
   }
 
   if (requestId === analyzeRequestId) {
-    if (!features?.syntaxOk) {
-      keepProgressWithError(features?.error);
+    if (!parsed?.syntaxOk) {
+      keepProgressWithError(parsed?.error);
       return;
     }
-    validation.value = evaluateBlocks(exercise.value.blocks || [], features);
+    validation.value = evaluateBlocks(exercise.value.blocks || [], {
+      syntaxOk: true,
+      ...extractAstFacts(parsed.tree),
+    });
   }
 });
 
