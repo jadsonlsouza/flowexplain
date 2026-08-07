@@ -85,14 +85,25 @@ function outputIdentityIsCompatible(node, block, blocks) {
   const identities = outputIdentities(node);
   const discriminator = distinguishableOutputTokens(block, blocks);
 
-  if (identities.length === 0 || discriminator.length === 0) {
+  if (identities.length === 0) {
     return true;
   }
 
-  return identities.some((identity) => {
-    const identityTokens = new Set(labelTokens(identity));
-    return discriminator.every((token) => identityTokens.has(token));
-  });
+  if (discriminator.length > 0) {
+    return identities.some((identity) => identityContainsTokens(identity, discriminator));
+  }
+
+  const concreteSiblingTokens = blocks
+    .filter((candidate) => candidate !== block && normalizeKind(candidate?.kind) === 'output')
+    .map((candidate) => outputDiscriminatorTokens(candidate))
+    .filter((tokens) => tokens.length > 0);
+  return !identities.some((identity) => concreteSiblingTokens
+    .some((tokens) => identityContainsTokens(identity, tokens)));
+}
+
+function identityContainsTokens(identity, expectedTokens) {
+  const identityTokens = new Set(labelTokens(identity));
+  return expectedTokens.every((token) => identityTokens.has(token));
 }
 
 function outputIdentities(node) {
@@ -106,24 +117,13 @@ function distinguishableOutputTokens(block, blocks) {
   if (normalizeKind(block?.kind) !== 'output') {
     return [];
   }
-
-  const outputBlocks = blocks.filter((candidate) => normalizeKind(candidate?.kind) === 'output');
-  const signatures = outputBlocks.map((candidate) => outputDiscriminatorTokens(candidate));
-  if (signatures.length < 2 || signatures.some((tokens) => tokens.length === 0)) {
-    return [];
-  }
-
-  const serialized = signatures.map((tokens) => tokens.join('|'));
-  if (new Set(serialized).size !== serialized.length) {
-    return [];
-  }
-
-  const blockIndex = outputBlocks.indexOf(block);
-  return blockIndex >= 0 ? signatures[blockIndex] : [];
+  return outputDiscriminatorTokens(block);
 }
 
 const genericOutputTokens = new Set([
-  'exibir', 'imprimir', 'mostrar', 'escrever', 'saida', 'mensagem', 'texto', 'resultado', 'valor',
+  'apresentar', 'apresente', 'como', 'da', 'das', 'de', 'do', 'dos', 'escrever', 'escreva',
+  'exiba', 'exibir', 'imprima', 'imprimir', 'informar', 'informe', 'mensagem', 'mostrar', 'mostre',
+  'na', 'no', 'para', 'resultado', 'saida', 'status', 'texto', 'um', 'uma', 'valor',
 ]);
 
 function outputDiscriminatorTokens(block) {

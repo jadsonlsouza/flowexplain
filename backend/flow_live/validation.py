@@ -28,15 +28,22 @@ def extract_mermaid_node_ids(mermaid):
 def extract_mermaid_nodes(mermaid):
     nodes = []
     seen_ids = set()
+    for node in extract_mermaid_node_declarations(mermaid):
+        if node["id"] in seen_ids:
+            continue
+        seen_ids.add(node["id"])
+        nodes.append(node)
+    return nodes
+
+
+def extract_mermaid_node_declarations(mermaid):
+    nodes = []
     for line in str(mermaid or "").splitlines():
         stripped = line.strip()
         if not stripped or stripped.lower().startswith(("flowchart", "graph")):
             continue
         for match in NODE_DECLARATION_PATTERN.finditer(stripped):
             node_id = match.group(1)
-            if node_id in seen_ids:
-                continue
-            seen_ids.add(node_id)
             shape = match.group(2)
             label = clean_mermaid_label(extract_shape_label(shape))
             nodes.append({"id": node_id, "label": label, "shape": shape})
@@ -46,7 +53,7 @@ def extract_mermaid_nodes(mermaid):
 def extract_mermaid_terminal_node_ids(mermaid):
     return {
         node["id"]
-        for node in extract_mermaid_nodes(mermaid)
+        for node in extract_mermaid_node_declarations(mermaid)
         if is_mermaid_terminal_node(node)
     }
 
@@ -80,6 +87,12 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
     mermaid = str(data.get("mermaid") or "").strip()
     if not mermaid.startswith("flowchart"):
         raise GeneratedPayloadError("mermaid must start with flowchart.")
+    mermaid_declarations = extract_mermaid_node_declarations(mermaid)
+    seen_mermaid_node_ids = set()
+    for node in mermaid_declarations:
+        if node["id"] in seen_mermaid_node_ids:
+            raise GeneratedPayloadError(f"duplicate Mermaid node id: {node['id']}")
+        seen_mermaid_node_ids.add(node["id"])
     mermaid_node_ids = extract_mermaid_node_ids(mermaid)
     if not mermaid_node_ids:
         raise GeneratedPayloadError("mermaid must contain nodes.")

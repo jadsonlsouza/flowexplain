@@ -106,6 +106,22 @@ def test_normalize_rejects_blocks_targeting_terminal_nodes(mermaid, terminal_nod
         normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
 
 
+@pytest.mark.parametrize(
+    "duplicate_declarations",
+    [
+        'A["Processar"]\nA(["Fim"])',
+        'A(["Fim"])\nA["Processar"]',
+    ],
+)
+def test_normalize_rejects_duplicate_mermaid_node_ids_in_any_shape_order(duplicate_declarations):
+    payload = valid_payload()
+    payload["mermaid"] = f"flowchart TD\n{duplicate_declarations}"
+    payload["blocks"][0]["mermaidNodeId"] = "A"
+
+    with pytest.raises(GeneratedPayloadError, match="duplicate Mermaid node id: A"):
+        normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+
 def test_normalize_rejects_duplicate_block_ids():
     payload = valid_payload()
     payload["blocks"].append(dict(payload["blocks"][0]))

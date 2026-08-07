@@ -465,6 +465,37 @@ def test_student_flow_endpoint_defensively_ignores_terminal_targeted_blocks(tmp_
     assert "unknown reference node" in response.get_json()["error"]
 
 
+def test_student_flow_endpoint_defensively_ignores_a_later_duplicate_terminal_declaration(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": FakeAssistant(),
+        }
+    )
+    client = app.test_client()
+    exercise_id = create_approved_exercise(client)
+    store = app.extensions["exercise_store"]
+    with store.connect() as conn:
+        updated = conn.execute(
+            "update exercises set mermaid = ? where id = ?",
+            (
+                'flowchart TD\nA(["Início"])\nB["Processar"]\nB(["Fim"])\nA --> B',
+                exercise_id,
+            ),
+        )
+        assert updated.rowcount == 1
+
+    response = client.post(
+        f"/api/exercises/{exercise_id}/student-flow",
+        json={"studentCode": "nota = input()"},
+    )
+
+    assert response.status_code == 422
+    assert "unknown reference node" in response.get_json()["error"]
+
+
 def test_student_flow_endpoint_returns_404_for_missing_exercise(assistant_client):
     response = assistant_client.post(
         "/api/exercises/missing/student-flow",

@@ -384,6 +384,88 @@ describe('compareStudentFlow', () => {
     ]);
   });
 
+  it('keeps concrete output identities protected beside a generic output block', () => {
+    const flow = buildStudentFlow(astNode('Module', {
+      body: [
+        astNode('Expr', { value: astNode('Call', {
+          func: astNode('Name', { id: 'print' }),
+          args: [astNode('Constant', { value: 'Aprovado' })],
+          keywords: [],
+        }) }),
+        astNode('Expr', { value: astNode('Call', {
+          func: astNode('Name', { id: 'print' }),
+          args: [astNode('Name', { id: 'resultado' })],
+          keywords: [],
+        }) }),
+      ],
+    }));
+    const blocks = [
+      {
+        mermaidNodeId: 'B',
+        label: 'Exibir resultado',
+        kind: 'output',
+        rubric: { acceptedEvidence: [{ type: 'call', name: 'print' }] },
+      },
+      {
+        mermaidNodeId: 'C',
+        label: 'Exiba status Aprovado',
+        kind: 'output',
+        rubric: { acceptedEvidence: [{ type: 'call', name: 'print' }] },
+      },
+    ];
+
+    const comparison = compareStudentFlow(flow, blocks);
+
+    expect(comparison.matches).toEqual([
+      expect.objectContaining({ referenceNodeId: 'B', studentNodeId: 'S3' }),
+      expect.objectContaining({ referenceNodeId: 'C', studentNodeId: 'S2' }),
+    ]);
+  });
+
+  it('matches meaningful literal text after removing output action descriptors', () => {
+    const flow = buildStudentFlow(astNode('Module', {
+      body: [astNode('Expr', { value: astNode('Call', {
+        func: astNode('Name', { id: 'print' }),
+        args: [astNode('Constant', { value: 'Aprovado' })],
+        keywords: [],
+      }) })],
+    }));
+    const blocks = [{
+      mermaidNodeId: 'B',
+      label: 'Exiba status Aprovado',
+      kind: 'output',
+      rubric: { acceptedEvidence: [{ type: 'call', name: 'print' }] },
+    }];
+
+    const comparison = compareStudentFlow(flow, blocks);
+
+    expect(comparison.matches).toEqual([
+      expect.objectContaining({ referenceNodeId: 'B', studentNodeId: 'S2' }),
+    ]);
+  });
+
+  it('rejects an unrelated literal after normalizing output action descriptors', () => {
+    const flow = buildStudentFlow(astNode('Module', {
+      body: [astNode('Expr', { value: astNode('Call', {
+        func: astNode('Name', { id: 'print' }),
+        args: [astNode('Constant', { value: 'Cadastro concluído' })],
+        keywords: [],
+      }) })],
+    }));
+    const blocks = [{
+      mermaidNodeId: 'B',
+      label: 'Exiba status Aprovado',
+      kind: 'output',
+      rubric: { acceptedEvidence: [{ type: 'call', name: 'print' }] },
+    }];
+
+    const comparison = compareStudentFlow(flow, blocks);
+
+    expect(comparison.matches).toEqual([]);
+    expect(comparison.missingReferenceNodeIds).toEqual(['B']);
+    expect(comparison.extraStudentNodeIds).toEqual(['S2']);
+  });
+
   it('reports swapped decision destinations even when every step has a match', () => {
     const flow = buildStudentFlow(astNode('Module', {
       body: [astNode('If', {
