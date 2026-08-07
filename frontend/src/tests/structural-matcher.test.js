@@ -80,6 +80,29 @@ describe('matchStructuralBlocks', () => {
     expect(result.bindings.sale).toBe('x');
   });
 
+  it('keeps alternate block matches for later shared references', () => {
+    const facts = [
+      { id: 'fact-unrelated-input', type: 'call', callName: 'input', target: 'nome', ancestors: [] },
+      { id: 'fact-sale-input', type: 'call', callName: 'input', target: 'x', ancestors: [] },
+      { id: 'fact-loop', type: 'ast_node', node: 'While', ancestors: [] },
+      {
+        id: 'fact-comparison',
+        type: 'comparison',
+        operator: '!=',
+        constant: 0,
+        target: 'x',
+        ownerId: 'fact-loop',
+        ancestors: [],
+      },
+    ];
+
+    const result = matchStructuralBlocks(salesBlocks, facts);
+
+    expect(result.matchedBlockIds).toEqual(['read', 'loop']);
+    expect(result.bindings.sale).toBe('x');
+    expect(result.usedFactIds).toEqual(['fact-sale-input', 'fact-loop', 'fact-comparison']);
+  });
+
   it('allows a requirement to bind and then reference the same value', () => {
     const blocks = [block('read', 'B', {
       allOf: [{
@@ -210,6 +233,33 @@ describe('matchStructuralBlocks', () => {
       [...contextBlocks, augmentedOnly],
       [...baseFacts, selfAdd],
     ).matchedBlockIds).toEqual(['read', 'init', 'loop']);
+  });
+
+  it('backtracks across ambiguous root facts to complete an anyOf alternative', () => {
+    const blocks = [block('sum', 'E', {
+      allOf: [{ type: 'assignment', targetBind: 'total', constant: 0 }],
+      anyOf: [{
+        allOf: [{ type: 'accumulation', targetRef: 'total', form: 'augmented' }],
+      }],
+    })];
+    const facts = [
+      { id: 'fact-unrelated-init', type: 'assignment', target: 'contador', constant: 0, ancestors: [] },
+      { id: 'fact-total-init', type: 'assignment', target: 'soma', constant: 0, ancestors: [] },
+      {
+        id: 'fact-sum',
+        type: 'accumulation',
+        target: 'soma',
+        sources: ['valor'],
+        form: 'augmented',
+        ancestors: [],
+      },
+    ];
+
+    const result = matchStructuralBlocks(blocks, facts);
+
+    expect(result.matchedBlockIds).toEqual(['sum']);
+    expect(result.bindings.total).toBe('soma');
+    expect(result.usedFactIds).toEqual(['fact-total-init', 'fact-sum']);
   });
 
   it('requires allOf plus one complete anyOf group', () => {

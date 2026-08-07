@@ -47,32 +47,46 @@ const operatorAliases = {
 };
 
 export function matchStructuralBlocks(blocks = [], facts = []) {
-  let state = {
+  const initialState = {
     bindings: {},
     nodeBindings: {},
     usedFactIds: new Set(),
     matchedBlockIds: [],
   };
-  const failures = {};
+  const blockList = Array.isArray(blocks) ? blocks : [];
   const candidates = Array.isArray(facts) ? facts : [];
+  const invalidReasons = {};
+  let frontier = [initialState];
 
-  for (const block of Array.isArray(blocks) ? blocks : []) {
+  for (const block of blockList) {
     const invalidReason = validateRubric(block?.rubric);
     if (invalidReason) {
-      failures[block?.id] = invalidReason;
+      invalidReasons[block?.id] = invalidReason;
       continue;
     }
 
-    const matched = matchRubric(block.rubric, candidates, cloneState(state));
-    if (matched) {
-      state = {
-        ...matched,
-        matchedBlockIds: [...state.matchedBlockIds, block.id],
-      };
-    } else {
-      failures[block.id] = 'no compatible fact combination';
+    const nextFrontier = [];
+    for (const state of frontier) {
+      const matches = matchRubric(block.rubric, candidates, cloneState(state));
+      matches.forEach((matched) => {
+        nextFrontier.push({
+          ...matched,
+          matchedBlockIds: [...state.matchedBlockIds, block.id],
+        });
+      });
+      nextFrontier.push(state);
     }
+    frontier = dedupeStates(nextFrontier);
   }
+
+  const state = selectBestState(frontier);
+  const matchedBlockIdSet = new Set(state.matchedBlockIds);
+  const failures = {};
+  blockList.forEach((block) => {
+    if (!matchedBlockIdSet.has(block.id)) {
+      failures[block.id] = invalidReasons[block.id] || 'no compatible fact combination';
+    }
+  });
 
   return {
     matchedBlockIds: state.matchedBlockIds,
@@ -83,28 +97,26 @@ export function matchStructuralBlocks(blocks = [], facts = []) {
 }
 
 function matchRubric(rubric, facts, state) {
-  const afterAll = matchAll(rubric.allOf, facts, state);
-  if (!afterAll) {
-    return null;
-  }
+  const rootStates = matchAll(rubric.allOf, facts, state);
   if (rubric.anyOf.length === 0) {
-    return afterAll;
+    return rootStates;
   }
 
-  for (const alternative of rubric.anyOf) {
-    const matched = matchAll(alternative.allOf, facts, cloneState(afterAll));
-    if (matched) {
-      return matched;
+  const matches = [];
+  for (const rootState of rootStates) {
+    for (const alternative of rubric.anyOf) {
+      matches.push(...matchAll(alternative.allOf, facts, cloneState(rootState)));
     }
   }
-  return null;
+  return matches;
 }
 
 function matchAll(requirements, facts, state, index = 0) {
   if (index === requirements.length) {
-    return state;
+    return [state];
   }
 
+  const matches = [];
   for (const fact of facts) {
     if (!isUsableFact(fact) || state.usedFactIds.has(fact.id)) {
       continue;
@@ -112,13 +124,37 @@ function matchAll(requirements, facts, state, index = 0) {
 
     for (const candidateState of matchRequirement(requirements[index], fact, state)) {
       candidateState.usedFactIds.add(fact.id);
-      const matched = matchAll(requirements, facts, candidateState, index + 1);
-      if (matched) {
-        return matched;
-      }
+      matches.push(...matchAll(requirements, facts, candidateState, index + 1));
     }
   }
-  return null;
+  return matches;
+}
+
+function dedupeStates(states) {
+  const seen = new Set();
+  return states.filter((state) => {
+    const key = stateKey(state);
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+}
+
+function stateKey(state) {
+  return JSON.stringify([
+    Object.entries(state.bindings).sort(([left], [right]) => left.localeCompare(right)),
+    Object.entries(state.nodeBindings).sort(([left], [right]) => left.localeCompare(right)),
+    [...state.usedFactIds].sort(),
+    state.matchedBlockIds,
+  ]);
+}
+
+function selectBestState(states) {
+  return states.reduce((best, state) => (
+    state.matchedBlockIds.length > best.matchedBlockIds.length ? state : best
+  ));
 }
 
 function matchRequirement(requirement, fact, state) {
