@@ -324,6 +324,66 @@ describe('compareStudentFlow', () => {
     ]);
   });
 
+  it('does not match unrelated literal messages to distinguishable reference outputs', () => {
+    const flow = buildStudentFlow(astNode('Module', {
+      body: [
+        astNode('Expr', { value: astNode('Call', {
+          func: astNode('Name', { id: 'print' }),
+          args: [astNode('Constant', { value: 'Cadastro concluído' })],
+          keywords: [],
+        }) }),
+        astNode('Expr', { value: astNode('Call', {
+          func: astNode('Name', { id: 'print' }),
+          args: [astNode('Constant', { value: 'Tente novamente' })],
+          keywords: [],
+        }) }),
+      ],
+    }));
+    const blocks = [
+      {
+        mermaidNodeId: 'B',
+        label: 'Exibir Aprovado',
+        kind: 'output',
+        rubric: { acceptedEvidence: [{ type: 'call', name: 'print' }] },
+      },
+      {
+        mermaidNodeId: 'C',
+        label: 'Exibir Reprovado',
+        kind: 'output',
+        rubric: { acceptedEvidence: [{ type: 'call', name: 'print' }] },
+      },
+    ];
+
+    const comparison = compareStudentFlow(flow, blocks);
+
+    expect(comparison.matches).toEqual([]);
+    expect(comparison.missingReferenceNodeIds).toEqual(['B', 'C']);
+    expect(comparison.extraStudentNodeIds).toEqual(['S2', 'S3']);
+  });
+
+  it('keeps generic output matching when no literal output identity is available', () => {
+    const flow = {
+      nodes: [
+        { id: 'S1', label: 'Início', kind: 'start', evidence: [] },
+        { id: 'S2', label: 'Exibir saída dinâmica', kind: 'output', evidence: [{ type: 'call', name: 'print' }] },
+        { id: 'S3', label: 'Fim', kind: 'end', evidence: [] },
+      ],
+      edges: [],
+    };
+    const blocks = [{
+      mermaidNodeId: 'B',
+      label: 'Exibir resultado',
+      kind: 'output',
+      rubric: { acceptedEvidence: [{ type: 'call', name: 'print' }] },
+    }];
+
+    const comparison = compareStudentFlow(flow, blocks);
+
+    expect(comparison.matches).toEqual([
+      expect.objectContaining({ referenceNodeId: 'B', studentNodeId: 'S2' }),
+    ]);
+  });
+
   it('reports swapped decision destinations even when every step has a match', () => {
     const flow = buildStudentFlow(astNode('Module', {
       body: [astNode('If', {

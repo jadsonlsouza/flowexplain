@@ -88,6 +88,24 @@ def test_normalize_rejects_missing_block_node():
         normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
 
 
+@pytest.mark.parametrize(
+    ("mermaid", "terminal_node_id"),
+    [
+        ('flowchart TD\nA(["Início"])\nB["Processar"]\nA --> B', "A"),
+        ('flowchart TD\nA["Início"]\nB["Processar"]\nA --> B', "A"),
+        ('flowchart TD\nA(["Preparação"])\nB["Processar"]\nA --> B', "A"),
+        ('flowchart TD\nA["Processar"]\nB(["Fim"])\nA --> B', "B"),
+    ],
+)
+def test_normalize_rejects_blocks_targeting_terminal_nodes(mermaid, terminal_node_id):
+    payload = valid_payload()
+    payload["mermaid"] = mermaid
+    payload["blocks"][0]["mermaidNodeId"] = terminal_node_id
+
+    with pytest.raises(GeneratedPayloadError, match="start or end"):
+        normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+
 def test_normalize_rejects_duplicate_block_ids():
     payload = valid_payload()
     payload["blocks"].append(dict(payload["blocks"][0]))

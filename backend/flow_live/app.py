@@ -9,12 +9,22 @@ try:
     from .ai import MissingAIConfiguration, OpenAIAssistantService
     from .storage import ExerciseStore
     from .student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
-    from .validation import GeneratedPayloadError, extract_mermaid_node_ids, normalize_generated_payload
+    from .validation import (
+        GeneratedPayloadError,
+        extract_mermaid_node_ids,
+        extract_mermaid_terminal_node_ids,
+        normalize_generated_payload,
+    )
 except ImportError:  # pragma: no cover - supports `python backend/flow_live/app.py`
     from flow_live.ai import MissingAIConfiguration, OpenAIAssistantService
     from flow_live.storage import ExerciseStore
     from flow_live.student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
-    from flow_live.validation import GeneratedPayloadError, extract_mermaid_node_ids, normalize_generated_payload
+    from flow_live.validation import (
+        GeneratedPayloadError,
+        extract_mermaid_node_ids,
+        extract_mermaid_terminal_node_ids,
+        normalize_generated_payload,
+    )
 
 try:
     from dotenv import load_dotenv
@@ -177,11 +187,17 @@ def create_app(test_config=None):
         try:
             generated = assistant.generate_student_flow(exercise, student_code)
             reference_mermaid_node_ids = extract_mermaid_node_ids(exercise["mermaid"])
+            original_mermaid = (exercise.get("generationPayload") or {}).get("mermaid", "")
+            reference_terminal_node_ids = (
+                extract_mermaid_terminal_node_ids(exercise["mermaid"])
+                | extract_mermaid_terminal_node_ids(original_mermaid)
+            )
             reference_node_ids = {
                 str(block.get("mermaidNodeId"))
                 for block in exercise.get("blocks", [])
                 if block.get("mermaidNodeId")
                 and str(block.get("mermaidNodeId")) in reference_mermaid_node_ids
+                and str(block.get("mermaidNodeId")) not in reference_terminal_node_ids
             }
             flow = normalize_student_flow_payload(
                 generated,

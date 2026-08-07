@@ -22,6 +22,7 @@ export function compareStudentFlow(studentFlow = {}, referenceBlocks = [], refer
       .map((node, studentIndex) => ({ node, studentIndex }))
       .filter(({ node }) => !usedStudentNodeIds.has(node.id))
       .filter(({ node }) => matchingEvidenceCount(node, block) > 0)
+      .filter(({ node }) => outputIdentityIsCompatible(node, block, blocks))
       .sort((left, right) => compareCandidates(left, right, block, referenceIndex))[0];
 
     if (!candidate) {
@@ -75,12 +76,58 @@ function candidateScore(candidate, block, referenceIndex) {
 }
 
 function outputIdentityScore(node, block) {
-  const identities = (Array.isArray(node?.evidence) ? node.evidence : [])
+  const identities = outputIdentities(node);
+  const blockLabel = normalizeText(block?.label);
+  return identities.some((identity) => blockLabel.includes(identity)) ? 80 : 0;
+}
+
+function outputIdentityIsCompatible(node, block, blocks) {
+  const identities = outputIdentities(node);
+  const discriminator = distinguishableOutputTokens(block, blocks);
+
+  if (identities.length === 0 || discriminator.length === 0) {
+    return true;
+  }
+
+  return identities.some((identity) => {
+    const identityTokens = new Set(labelTokens(identity));
+    return discriminator.every((token) => identityTokens.has(token));
+  });
+}
+
+function outputIdentities(node) {
+  return (Array.isArray(node?.evidence) ? node.evidence : [])
     .filter((item) => item?.type === 'output_text')
     .map((item) => normalizeText(item.value).trim())
     .filter(Boolean);
-  const blockLabel = normalizeText(block?.label);
-  return identities.some((identity) => blockLabel.includes(identity)) ? 80 : 0;
+}
+
+function distinguishableOutputTokens(block, blocks) {
+  if (normalizeKind(block?.kind) !== 'output') {
+    return [];
+  }
+
+  const outputBlocks = blocks.filter((candidate) => normalizeKind(candidate?.kind) === 'output');
+  const signatures = outputBlocks.map((candidate) => outputDiscriminatorTokens(candidate));
+  if (signatures.length < 2 || signatures.some((tokens) => tokens.length === 0)) {
+    return [];
+  }
+
+  const serialized = signatures.map((tokens) => tokens.join('|'));
+  if (new Set(serialized).size !== serialized.length) {
+    return [];
+  }
+
+  const blockIndex = outputBlocks.indexOf(block);
+  return blockIndex >= 0 ? signatures[blockIndex] : [];
+}
+
+const genericOutputTokens = new Set([
+  'exibir', 'imprimir', 'mostrar', 'escrever', 'saida', 'mensagem', 'texto', 'resultado', 'valor',
+]);
+
+function outputDiscriminatorTokens(block) {
+  return labelTokens(block?.label).filter((token) => !genericOutputTokens.has(token));
 }
 
 function matchingEvidenceCount(node, block) {

@@ -1,4 +1,5 @@
 import re
+import unicodedata
 
 
 class GeneratedPayloadError(ValueError):
@@ -42,6 +43,27 @@ def extract_mermaid_nodes(mermaid):
     return nodes
 
 
+def extract_mermaid_terminal_node_ids(mermaid):
+    return {
+        node["id"]
+        for node in extract_mermaid_nodes(mermaid)
+        if is_mermaid_terminal_node(node)
+    }
+
+
+def is_mermaid_terminal_node(node):
+    shape = str(node.get("shape") or "").strip()
+    normalized_label = unicodedata.normalize("NFD", str(node.get("label") or ""))
+    normalized_label = "".join(char for char in normalized_label if unicodedata.category(char) != "Mn")
+    normalized_label = normalized_label.strip().lower()
+    return (shape.startswith("([") and shape.endswith("])")) or normalized_label in {
+        "inicio",
+        "fim",
+        "start",
+        "end",
+    }
+
+
 def extract_shape_label(shape):
     value = str(shape or "").strip()
     for prefix, suffix in (("([", "])"), ("[/", "/]"), ("[", "]"), ("{", "}"), ("(", ")")):
@@ -61,6 +83,7 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
     mermaid_node_ids = extract_mermaid_node_ids(mermaid)
     if not mermaid_node_ids:
         raise GeneratedPayloadError("mermaid must contain nodes.")
+    terminal_node_ids = extract_mermaid_terminal_node_ids(mermaid)
 
     blocks = data.get("blocks")
     if not isinstance(blocks, list) or not blocks:
@@ -78,6 +101,10 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
         mermaid_node_id = clean_required(block.get("mermaidNodeId"), "mermaidNodeId")
         if mermaid_node_id not in mermaid_node_ids:
             raise GeneratedPayloadError(f"mermaidNodeId {mermaid_node_id} does not exist in mermaid.")
+        if mermaid_node_id in terminal_node_ids:
+            raise GeneratedPayloadError(
+                f"mermaidNodeId {mermaid_node_id} cannot reference a start or end node."
+            )
         rubric = normalize_rubric(block.get("rubric"))
         normalized_blocks.append(
             {
