@@ -330,7 +330,10 @@ describe('PracticeView', () => {
           mermaidNodeId: 'B',
           label: 'Ler nota',
           kind: 'input',
-          rubric: { acceptedEvidence: [{ type: 'call', name: 'input' }] },
+          rubric: {
+            allOf: [{ type: 'call', name: 'input' }],
+            anyOf: [],
+          },
           hint: 'Leia a nota.',
         },
         {
@@ -338,7 +341,10 @@ describe('PracticeView', () => {
           mermaidNodeId: 'C',
           label: 'Ler comentário',
           kind: 'input',
-          rubric: { acceptedEvidence: [{ type: 'call', name: 'input' }] },
+          rubric: {
+            allOf: [{ type: 'call', name: 'input' }],
+            anyOf: [],
+          },
           hint: 'Leia o comentário.',
         },
       ],
@@ -352,10 +358,16 @@ describe('PracticeView', () => {
       analyzeCode: vi.fn()
         .mockResolvedValueOnce({
           syntaxOk: true,
-          calls: ['input'],
-          callCounts: { input: 2 },
-          astNodes: [],
-          operators: [],
+          facts: [
+            { id: 'fact-input-note', type: 'call', callName: 'input', target: 'nota', ancestors: [] },
+            {
+              id: 'fact-input-comment',
+              type: 'call',
+              callName: 'input',
+              target: 'comentario',
+              ancestors: [],
+            },
+          ],
         })
         .mockResolvedValueOnce({
           syntaxOk: false,
