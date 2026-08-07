@@ -79,6 +79,8 @@ def test_student_flow_prompt_uses_reference_flow_but_not_reference_code():
     assert "paralelogramo" in combined
     assert "Use o campo id de blocks" in messages[0]["content"]
     assert "português do Brasil" in messages[0]["content"]
+    assert "evidence deve ser sempre uma lista" in messages[0]["content"]
+    assert '[{"type":"call","name":"input"}]' in messages[0]["content"]
 
 
 def test_openai_service_requires_api_key():

@@ -148,6 +148,8 @@ CONTRATO DO JSON
 O JSON deve conter exatamente mermaid, nodes, edges e comparison.
 Cada node deve conter id, label, kind, lines e evidence. kinds permitidos: start, end, input, output, process, decision, loop, function.
 lines deve ser uma lista de números inteiros positivos, ou uma lista vazia quando não houver linha identificável.
+evidence deve ser sempre uma lista de objetos JSON. Use [] quando não houver evidência. Nunca use texto, objeto solto ou explicação em evidence.
+Exemplo válido de evidence: [{"type":"call","name":"input"}].
 Cada edge deve conter from, to e label.
 comparison deve conter matches, missingReferenceNodeIds, extraStudentNodeIds, pathDifferences e summary.
 Cada item de matches deve conter studentNodeId, referenceNodeId e reason.

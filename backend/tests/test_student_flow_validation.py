@@ -129,6 +129,15 @@ def test_normalize_student_flow_payload_defaults_optional_node_metadata():
     assert normalized["nodes"][2]["evidence"] == []
 
 
+def test_normalize_student_flow_payload_wraps_single_node_evidence_object():
+    payload = valid_payload()
+    payload["nodes"][1]["evidence"] = {"type": "call", "name": "input"}
+
+    normalized = normalize_student_flow_payload(payload, {"B", "C"})
+
+    assert normalized["nodes"][1]["evidence"] == [{"type": "call", "name": "input"}]
+
+
 def test_normalize_student_flow_payload_rejects_non_flowchart_mermaid():
     payload = valid_payload()
     payload["mermaid"] = 'sequenceDiagram\nS1->>S2: ler'

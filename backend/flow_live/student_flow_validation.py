@@ -106,9 +106,7 @@ def _normalize_nodes(value, mermaid_node_ids):
         if kind not in ALLOWED_NODE_KINDS:
             raise StudentFlowPayloadError(f"node kind is not allowed: {kind}")
 
-        evidence = node.get("evidence", [])
-        if not isinstance(evidence, list):
-            raise StudentFlowPayloadError("node evidence must be a list.")
+        evidence = _normalize_node_evidence(node.get("evidence", []))
         if not all(isinstance(item, dict) for item in evidence):
             raise StudentFlowPayloadError("node evidence items must be objects.")
 
@@ -122,6 +120,14 @@ def _normalize_nodes(value, mermaid_node_ids):
             }
         )
     return nodes
+
+
+def _normalize_node_evidence(value):
+    if isinstance(value, dict):
+        return [value]
+    if isinstance(value, list):
+        return value
+    raise StudentFlowPayloadError("node evidence must be a list.")
 
 
 def _validate_mermaid_node_ids(mermaid_node_ids, node_ids):
