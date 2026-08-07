@@ -267,9 +267,10 @@ def normalize_requirements(requirements, label):
         if unknown_fields:
             raise GeneratedPayloadError(f"unknown rubric field: {sorted(unknown_fields)[0]}")
         required_field = REQUIRED_REQUIREMENT_FIELDS.get(requirement_type)
-        if required_field and requirement.get(required_field) is None:
-            raise GeneratedPayloadError(f"{item_label} {required_field} is required.")
-        if required_field and isinstance(requirement[required_field], str) and not requirement[required_field].strip():
-            raise GeneratedPayloadError(f"{item_label} {required_field} is required.")
+        if required_field and (
+            not isinstance(requirement.get(required_field), str)
+            or not requirement[required_field].strip()
+        ):
+            raise GeneratedPayloadError(f"{item_label} {required_field} must be a non-empty string.")
         normalized.append(dict(requirement))
     return normalized

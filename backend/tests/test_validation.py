@@ -196,3 +196,43 @@ def test_normalize_rejects_unknown_requirement_fields():
 
     with pytest.raises(GeneratedPayloadError, match="unknown rubric field: approximate"):
         normalize_generated_payload(payload, "Prompt", "while n != 0: pass")
+
+
+@pytest.mark.parametrize(
+    ("rubric", "error"),
+    [
+        ({"allOf": {"type": "call", "name": "input"}, "anyOf": []}, "rubric.allOf must be a list"),
+        ({"allOf": [], "anyOf": {"allOf": []}}, "rubric.anyOf must be a list"),
+        ({"allOf": [], "anyOf": [{"allOf": []}]}, "must contain requirements"),
+    ],
+)
+def test_normalize_rejects_malformed_structural_requirement_groups(rubric, error):
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = rubric
+
+    with pytest.raises(GeneratedPayloadError, match=error):
+        normalize_generated_payload(payload, "Prompt", "n = int(input())")
+
+
+def test_normalize_rejects_empty_structural_rubric():
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {"allOf": [], "anyOf": []}
+
+    with pytest.raises(GeneratedPayloadError, match="rubric must contain structural requirements"):
+        normalize_generated_payload(payload, "Prompt", "n = int(input())")
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        {"type": "ast_node", "node": 0},
+        {"type": "comparison", "name": []},
+        {"type": "output_text", "value": {}},
+    ],
+)
+def test_normalize_rejects_non_string_required_requirement_fields(requirement):
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {"allOf": [requirement], "anyOf": []}
+
+    with pytest.raises(GeneratedPayloadError, match="must be a non-empty string"):
+        normalize_generated_payload(payload, "Prompt", "n = int(input())")
