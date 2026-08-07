@@ -21,7 +21,7 @@ def exercise_fixture():
                 "mermaidNodeId": "B",
                 "label": "Ler nota",
                 "kind": "input",
-                "rubric": {"acceptedEvidence": [{"type": "call", "name": "input"}]},
+                "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
                 "hint": "Leia a nota.",
             }
         ],
@@ -63,6 +63,19 @@ def test_generation_prompt_keeps_flow_explain_mermaid_rules():
     assert "Proibido usar \\n ou \\\\n dentro de textos de nós" in system_prompt
     assert "A última ação do bloco do loop DEVE se conectar de volta" in system_prompt
     assert "Todo nó de ação, decisão, entrada ou saída" in system_prompt
+    assert "allOf contém requisitos simultaneamente obrigatórios" in system_prompt
+    assert "anyOf contém grupos completos de alternativas" in system_prompt
+    assert "While, For e If nunca são equivalentes" in system_prompt
+    assert "== e != nunca são equivalentes" in system_prompt
+    assert "nomes das variáveis podem mudar" in system_prompt
+    assert "ownerRef" in system_prompt
+    assert "insideRef" in system_prompt
+    assert (
+        '{"allOf":[{"type":"ast_node","node":"While","bindNode":"sales_loop"},'
+        '{"type":"comparison","name":"!=","constant":0,"variableBind":"sale",'
+        '"ownerRef":"sales_loop"}],"anyOf":[{"allOf":[{"type":"operator",'
+        '"name":"+="}]},{"allOf":[{"type":"accumulation","form":"self_add"}]}]}'
+    ) in system_prompt
 
 
 def test_student_flow_prompt_uses_reference_flow_but_not_reference_code():
@@ -129,7 +142,7 @@ def test_openai_service_parses_generation_json():
                     "mermaidNodeId": "B",
                     "label": "Ler número",
                     "kind": "input",
-                    "rubric": {"acceptedEvidence": [{"type": "call", "name": "input"}]},
+                    "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
                     "hint": "Leia o número.",
                 }
             ],

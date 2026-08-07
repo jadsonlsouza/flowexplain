@@ -20,7 +20,7 @@ def valid_payload():
                 "mermaidNodeId": "B",
                 "label": "Ler número",
                 "kind": "input",
-                "rubric": {"acceptedEvidence": [{"type": "call", "name": "input"}]},
+                "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
                 "hint": "Leia o valor antes de calcular.",
             }
         ],
@@ -68,7 +68,7 @@ def test_normalize_generated_payload_coerces_input_and_output_nodes_to_parallelo
             "mermaidNodeId": "D",
             "label": "Mostrar resultado",
             "kind": "output",
-            "rubric": {"acceptedEvidence": [{"type": "call", "name": "print"}]},
+            "rubric": {"allOf": [{"type": "call", "name": "print"}], "anyOf": []},
             "hint": "Mostre o resultado no fim.",
         }
     )
@@ -162,19 +162,37 @@ def test_normalize_rejects_non_list_examples_when_present():
         normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
 
 
-def test_normalize_wraps_list_rubric_as_accepted_evidence():
+def test_normalize_keeps_valid_structural_rubric():
     payload = valid_payload()
-    payload["blocks"][0]["rubric"] = [{"type": "call", "name": "input"}]
+    payload["blocks"][0]["rubric"] = {
+        "allOf": [
+            {"type": "call", "name": "input", "targetBind": "number"},
+            {"type": "assignment", "targetRef": "number"},
+        ],
+        "anyOf": [],
+    }
 
-    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+    normalized = normalize_generated_payload(payload, "Prompt", "n = int(input())")
 
-    assert normalized["blocks"][0]["rubric"] == {"acceptedEvidence": [{"type": "call", "name": "input"}]}
+    assert normalized["blocks"][0]["rubric"] == payload["blocks"][0]["rubric"]
 
 
-def test_normalize_keeps_non_object_rubric_pending_instead_of_failing():
+def test_normalize_rejects_accepted_evidence_in_generated_payloads():
     payload = valid_payload()
-    payload["blocks"][0]["rubric"] = "usar input"
+    payload["blocks"][0]["rubric"] = {
+        "acceptedEvidence": [{"type": "call", "name": "input"}]
+    }
 
-    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+    with pytest.raises(GeneratedPayloadError, match="legacy rubric requires regeneration"):
+        normalize_generated_payload(payload, "Prompt", "n = int(input())")
 
-    assert normalized["blocks"][0]["rubric"] == {"acceptedEvidence": []}
+
+def test_normalize_rejects_unknown_requirement_fields():
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {
+        "allOf": [{"type": "comparison", "name": "!=", "approximate": True}],
+        "anyOf": [],
+    }
+
+    with pytest.raises(GeneratedPayloadError, match="unknown rubric field: approximate"):
+        normalize_generated_payload(payload, "Prompt", "while n != 0: pass")

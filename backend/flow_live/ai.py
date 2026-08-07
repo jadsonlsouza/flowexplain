@@ -46,17 +46,19 @@ O JSON deve conter title, subject, prompt, referenceCode, mermaid, blocks e exam
 Cada bloco deve conter id, mermaidNodeId, label, kind, rubric e hint.
 Todo nó de ação, decisão, entrada ou saída do Mermaid deve ter exatamente um bloco em blocks com mermaidNodeId correspondente.
 Somente os nós de Início e Fim podem ficar fora de blocks.
-rubric deve ser sempre um objeto JSON neste formato:
-{"acceptedEvidence":[{"type":"call","name":"input"}]}.
-Tipos permitidos em acceptedEvidence:
-- {"type":"call","name":"input"} ou {"type":"call","name":"print"}
-- {"type":"ast_node","node":"For"} ou {"type":"ast_node","node":"While"}
-- {"type":"operator","name":"+="}
-- {"type":"accumulation"}
-- {"type":"comparison","name":"<="}
-- {"type":"assignment"}
-Para blocos de soma, totalização ou acumulação, prefira {"type":"accumulation"}.
-Nunca retorne rubric como texto, lista solta ou explicação.
+rubric deve ser sempre um objeto JSON com allOf e anyOf. allOf contém requisitos simultaneamente obrigatórios. anyOf contém grupos completos de alternativas; só use alternativas quando forem explicitamente equivalentes no código gabarito.
+Cada requisito precisa usar exatamente um destes formatos:
+- ast_node: {"type":"ast_node","node":"While","bindNode":"sales_loop","insideRef":"outer_loop","role":"condition"}
+- comparison: {"type":"comparison","name":"!=","constant":0,"variableBind":"sale","variableRef":"sale","ownerRef":"sales_loop","insideRef":"sales_loop"}
+- call: {"type":"call","name":"input","targetBind":"sale","targetRef":"sale","insideRef":"sales_loop","role":"update"}
+- assignment: {"type":"assignment","targetBind":"total","targetRef":"total","constant":0,"insideRef":"sales_loop"}
+- accumulation: {"type":"accumulation","targetBind":"total","targetRef":"total","sourceBind":"sale","sourceRef":"sale","insideRef":"sales_loop","form":"self_add"}
+- operator: {"type":"operator","name":"+=","insideRef":"sales_loop"}
+- output_text: {"type":"output_text","value":"Total"}
+While, For e If nunca são equivalentes. == e != nunca são equivalentes. Os nomes das variáveis podem mudar, mas as relações de destino, origem, proprietário e escopo precisam permanecer consistentes por meio de Bind e Ref.
+Exemplo completo de rubrica para o ciclo de vendas:
+{"allOf":[{"type":"ast_node","node":"While","bindNode":"sales_loop"},{"type":"comparison","name":"!=","constant":0,"variableBind":"sale","ownerRef":"sales_loop"}],"anyOf":[{"allOf":[{"type":"operator","name":"+="}]},{"allOf":[{"type":"accumulation","form":"self_add"}]}]}
+Todo bloco Mermaid que não seja Início ou Fim deve ter pelo menos um requisito estrutural válido em allOf ou em um grupo allOf de anyOf. Nunca retorne rubric como texto, lista solta, acceptedEvidence ou explicação.
 """.strip()
     user = {
         "subject": subject,

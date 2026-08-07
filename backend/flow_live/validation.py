@@ -12,6 +12,22 @@ NODE_DECLARATION_PATTERN = re.compile(
     r"(?:^|(?<=[\s>-]))([A-Za-z][\w-]*)\s*(\(\[.*?\]\)|\[/.*?/\]|\[.*?\]|\{.*?\}|\(.*?\))",
     re.MULTILINE,
 )
+REQUIREMENT_FIELDS = {
+    "ast_node": {"type", "node", "bindNode", "insideRef", "role"},
+    "comparison": {"type", "name", "constant", "variableBind", "variableRef", "ownerRef", "insideRef"},
+    "call": {"type", "name", "targetBind", "targetRef", "insideRef", "role"},
+    "assignment": {"type", "targetBind", "targetRef", "constant", "insideRef"},
+    "accumulation": {"type", "targetBind", "targetRef", "sourceBind", "sourceRef", "insideRef", "form"},
+    "operator": {"type", "name", "insideRef"},
+    "output_text": {"type", "value"},
+}
+REQUIRED_REQUIREMENT_FIELDS = {
+    "ast_node": "node",
+    "comparison": "name",
+    "call": "name",
+    "operator": "name",
+    "output_text": "value",
+}
 
 
 def extract_mermaid_node_ids(mermaid):
@@ -119,6 +135,8 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
                 f"mermaidNodeId {mermaid_node_id} cannot reference a start or end node."
             )
         rubric = normalize_rubric(block.get("rubric"))
+        if rubric.get("legacy"):
+            raise GeneratedPayloadError("legacy rubric requires regeneration.")
         normalized_blocks.append(
             {
                 "id": block_id,
@@ -200,12 +218,58 @@ def clean_required(value, label):
 
 
 def normalize_rubric(rubric):
-    if isinstance(rubric, dict):
-        evidence = rubric.get("acceptedEvidence", [])
-        if not isinstance(evidence, list):
-            evidence = []
-        return {**rubric, "acceptedEvidence": evidence}
-    if isinstance(rubric, list):
-        evidence = [item for item in rubric if isinstance(item, dict)]
-        return {"acceptedEvidence": evidence}
-    return {"acceptedEvidence": []}
+    if not isinstance(rubric, dict):
+        return {"allOf": [], "anyOf": [], "legacy": True}
+    if "acceptedEvidence" in rubric and "allOf" not in rubric:
+        return {"allOf": [], "anyOf": [], "legacy": True}
+
+    for field in rubric:
+        if field not in {"allOf", "anyOf"}:
+            raise GeneratedPayloadError(f"unknown rubric field: {field}")
+
+    all_of = normalize_requirements(rubric.get("allOf", []), "rubric.allOf")
+    any_of = []
+    for index, group in enumerate(require_list(rubric.get("anyOf", []), "rubric.anyOf")):
+        if not isinstance(group, dict):
+            raise GeneratedPayloadError(f"rubric.anyOf[{index}] must be an object.")
+        unknown_fields = set(group) - {"allOf"}
+        if unknown_fields:
+            raise GeneratedPayloadError(f"unknown rubric field: {sorted(unknown_fields)[0]}")
+        group_all_of = normalize_requirements(
+            group.get("allOf", []),
+            f"rubric.anyOf[{index}].allOf",
+        )
+        if not group_all_of:
+            raise GeneratedPayloadError(f"rubric.anyOf[{index}].allOf must contain requirements.")
+        any_of.append({"allOf": group_all_of})
+
+    if not all_of and not any_of:
+        raise GeneratedPayloadError("rubric must contain structural requirements.")
+    return {"allOf": all_of, "anyOf": any_of}
+
+
+def require_list(value, label):
+    if not isinstance(value, list):
+        raise GeneratedPayloadError(f"{label} must be a list.")
+    return value
+
+
+def normalize_requirements(requirements, label):
+    normalized = []
+    for index, requirement in enumerate(require_list(requirements, label)):
+        item_label = f"{label}[{index}]"
+        if not isinstance(requirement, dict):
+            raise GeneratedPayloadError(f"{item_label} must be an object.")
+        requirement_type = requirement.get("type")
+        if requirement_type not in REQUIREMENT_FIELDS:
+            raise GeneratedPayloadError(f"unknown rubric requirement type: {requirement_type}")
+        unknown_fields = set(requirement) - REQUIREMENT_FIELDS[requirement_type]
+        if unknown_fields:
+            raise GeneratedPayloadError(f"unknown rubric field: {sorted(unknown_fields)[0]}")
+        required_field = REQUIRED_REQUIREMENT_FIELDS.get(requirement_type)
+        if required_field and requirement.get(required_field) is None:
+            raise GeneratedPayloadError(f"{item_label} {required_field} is required.")
+        if required_field and isinstance(requirement[required_field], str) and not requirement[required_field].strip():
+            raise GeneratedPayloadError(f"{item_label} {required_field} is required.")
+        normalized.append(dict(requirement))
+    return normalized

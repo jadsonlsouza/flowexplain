@@ -20,7 +20,7 @@ class FakeGenerator:
                     "mermaidNodeId": "B",
                     "label": "Ler número",
                     "kind": "input",
-                    "rubric": {"acceptedEvidence": [{"type": "call", "name": "input"}]},
+                    "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
                     "hint": "Leia o número.",
                 }
             ],
