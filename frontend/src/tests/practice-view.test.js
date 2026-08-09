@@ -75,6 +75,10 @@ function completedNodeIds(wrapper) {
   return wrapper.findComponent(MermaidChart).props('completedNodeIds');
 }
 
+function partialNodeIds(wrapper) {
+  return wrapper.findComponent(MermaidChart).props('partialNodeIds');
+}
+
 async function flushLiveAnalysis() {
   await new Promise((resolve) => setTimeout(resolve, 220));
   await flushPromises();
@@ -920,6 +924,7 @@ describe('PracticeView', () => {
 
     expect(wrapper.text()).toContain('1 de 4 blocos');
     expect(completedNodeIds(wrapper)).toEqual(['B']);
+    expect(partialNodeIds(wrapper)).toEqual(['C']);
   });
 
   it('advances the exact while block for a bound while x != 0 condition', async () => {

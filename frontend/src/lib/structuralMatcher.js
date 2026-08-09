@@ -222,6 +222,14 @@ function hasPartialEvidence(requirement, factIndex) {
   if (requirement.type === 'call') {
     return facts.some((fact) => fact.callName === requirement.name);
   }
+  if (requirement.type === 'assignment') {
+    return facts.some((fact) => (
+      !hasOwn(requirement, 'constant') || hasOwn(fact, 'constant')
+    ));
+  }
+  if (requirement.type === 'output_text') {
+    return false;
+  }
   return facts.length > 0;
 }
 

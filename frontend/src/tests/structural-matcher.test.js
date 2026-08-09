@@ -102,6 +102,27 @@ describe('matchStructuralBlocks', () => {
     expect(result.partialBlockIds).toEqual(['loop']);
   });
 
+  it('does not mark initialization or output as partial for unrelated input and print facts', () => {
+    const blocks = [
+      block('initialize', 'D', {
+        allOf: [{ type: 'assignment', targetBind: 'total', constant: 0 }],
+        anyOf: [],
+      }),
+      block('output', 'E', {
+        allOf: [{ type: 'output_text', value: 'Total arrecadado:' }],
+        anyOf: [],
+      }),
+    ];
+    const facts = [
+      { id: 'fact-input-assignment', type: 'assignment', target: 'valor', ancestors: [] },
+      { id: 'fact-output', type: 'output_text', outputText: 'ok', ancestors: [] },
+    ];
+
+    const result = matchStructuralBlocks(blocks, facts);
+
+    expect(result.partialBlockIds).toEqual([]);
+  });
+
   it('rejects if in place of while even with the same comparison', () => {
     const result = matchStructuralBlocks(salesBlocks, controlFacts({ node: 'If' }));
 

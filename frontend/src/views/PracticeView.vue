@@ -36,7 +36,14 @@ const rubricUpgradeLoading = ref(false);
 const rubricUpgradeError = ref('');
 const running = ref(false);
 const activeNode = ref(null);
-const validation = ref({ completedBlockIds: [], completedNodeIds: [], pendingBlockIds: [], error: '' });
+const validation = ref({
+  completedBlockIds: [],
+  completedNodeIds: [],
+  partialBlockIds: [],
+  partialNodeIds: [],
+  pendingBlockIds: [],
+  error: '',
+});
 const worker = props.workerClient || createWorkerClient();
 let analyzeRequestId = 0;
 let analyzeTimer = null;
@@ -129,6 +136,8 @@ async function upgradeRubrics() {
     validation.value = {
       completedBlockIds: [],
       completedNodeIds: [],
+      partialBlockIds: [],
+      partialNodeIds: [],
       pendingBlockIds: [],
       error: '',
     };
@@ -243,6 +252,7 @@ onBeforeUnmount(() => {
           v-if="exercise"
           :code="exercise.mermaid"
           :completed-node-ids="validation.completedNodeIds"
+          :partial-node-ids="validation.partialNodeIds"
           :active-node-id="activeNode?.nodeId || ''"
           @node-click="activeNode = $event"
         />
