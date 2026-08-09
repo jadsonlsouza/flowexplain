@@ -174,6 +174,14 @@ export function matchStructuralBlocks(blocks = [], facts = [], options = {}) {
 
   const state = selectBestState(frontier, blockList);
   const matchedBlockIdSet = new Set(state.matchedBlockIds);
+  const partialBlockIds = blockList
+    .filter((block) => (
+      !matchedBlockIdSet.has(block.id)
+      && !invalidReasons[block.id]
+      && !validateRubric(block?.rubric)
+      && rubricHasPartialEvidence(block.rubric, factIndex)
+    ))
+    .map((block) => block.id);
   const failures = {};
   blockList.forEach((block) => {
     if (!matchedBlockIdSet.has(block.id)) {
@@ -186,9 +194,39 @@ export function matchStructuralBlocks(blocks = [], facts = [], options = {}) {
     bindings: state.bindings,
     usedFactIds: [...state.usedFactIds],
     usedOccurrenceIds: [...state.usedOccurrenceIds],
+    partialBlockIds,
     failures,
     diagnostics,
   };
+}
+
+function rubricHasPartialEvidence(rubric, factIndex) {
+  const requirementGroups = [
+    rubric.allOf,
+    ...rubric.anyOf.map((alternative) => alternative.allOf),
+  ];
+
+  return requirementGroups.some((requirements) => (
+    requirements.some((requirement) => hasPartialEvidence(requirement, factIndex))
+  ));
+}
+
+function hasPartialEvidence(requirement, factIndex) {
+  const facts = factIndex.byType.get(requirement.type) || [];
+
+  if (requirement.type === 'ast_node') {
+    return facts.some((fact) => (
+      isControlNode(requirement.node) && isControlNode(fact.node)
+    ));
+  }
+  if (requirement.type === 'call') {
+    return facts.some((fact) => fact.callName === requirement.name);
+  }
+  return facts.length > 0;
+}
+
+function isControlNode(nodeName) {
+  return ['If', 'While', 'For'].includes(nodeName);
 }
 
 export function isCompleteStructuralRubric(rubric) {

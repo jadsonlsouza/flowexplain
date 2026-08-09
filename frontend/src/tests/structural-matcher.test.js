@@ -46,6 +46,62 @@ const salesBlocks = [
 ];
 
 describe('matchStructuralBlocks', () => {
+  it('marks a decision as partial when the control structure matches but its constant differs', () => {
+    const blocks = [block('decision', 'C', {
+      allOf: [
+        { type: 'ast_node', node: 'If', bindNode: 'decisionNode' },
+        {
+          type: 'comparison',
+          name: '>=',
+          constant: 5,
+          variableBind: 'score',
+          ownerRef: 'decisionNode',
+        },
+      ],
+      anyOf: [],
+    })];
+    const facts = [
+      { id: 'fact-if', type: 'ast_node', node: 'If', ancestors: [] },
+      {
+        id: 'fact-comparison', type: 'comparison', operator: '>=', constant: 10,
+        ownerId: 'fact-if', ancestors: ['fact-if'],
+      },
+    ];
+
+    const result = matchStructuralBlocks(blocks, facts);
+
+    expect(result.matchedBlockIds).toEqual([]);
+    expect(result.partialBlockIds).toEqual(['decision']);
+  });
+
+  it('marks a loop as partial when the student uses if instead of while', () => {
+    const blocks = [block('loop', 'C', {
+      allOf: [
+        { type: 'ast_node', node: 'While', bindNode: 'loopNode' },
+        {
+          type: 'comparison',
+          name: '!=',
+          constant: 0,
+          variableBind: 'value',
+          ownerRef: 'loopNode',
+        },
+      ],
+      anyOf: [],
+    })];
+    const facts = [
+      { id: 'fact-if', type: 'ast_node', node: 'If', ancestors: [] },
+      {
+        id: 'fact-comparison', type: 'comparison', operator: '!=', constant: 0,
+        ownerId: 'fact-if', ancestors: ['fact-if'],
+      },
+    ];
+
+    const result = matchStructuralBlocks(blocks, facts);
+
+    expect(result.matchedBlockIds).toEqual([]);
+    expect(result.partialBlockIds).toEqual(['loop']);
+  });
+
   it('rejects if in place of while even with the same comparison', () => {
     const result = matchStructuralBlocks(salesBlocks, controlFacts({ node: 'If' }));
 

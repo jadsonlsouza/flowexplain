@@ -31,6 +31,8 @@ describe('evaluateBlocks', () => {
     expect(result).toEqual({
       completedBlockIds: ['read', 'loop'],
       completedNodeIds: ['B', 'C'],
+      partialBlockIds: [],
+      partialNodeIds: [],
       pendingBlockIds: [],
       error: '',
     });
@@ -45,6 +47,8 @@ describe('evaluateBlocks', () => {
     expect(result).toEqual({
       completedBlockIds: [],
       completedNodeIds: [],
+      partialBlockIds: [],
+      partialNodeIds: [],
       pendingBlockIds: ['read', 'loop'],
       error: 'invalid syntax',
     });
@@ -64,9 +68,42 @@ describe('evaluateBlocks', () => {
     expect(result).toEqual({
       completedBlockIds: [],
       completedNodeIds: [],
+      partialBlockIds: [],
+      partialNodeIds: [],
       pendingBlockIds: ['legacy'],
       error: '',
     });
+  });
+
+  it('maps partial block ids to Mermaid node ids without counting them as completed', () => {
+    const decisionBlock = block('decision', 'C', {
+      allOf: [
+        { type: 'ast_node', node: 'If', bindNode: 'decisionNode' },
+        {
+          type: 'comparison',
+          name: '>=',
+          constant: 5,
+          variableBind: 'score',
+          ownerRef: 'decisionNode',
+        },
+      ],
+      anyOf: [],
+    });
+
+    const result = evaluateBlocks([decisionBlock], {
+      syntaxOk: true,
+      facts: [
+        { id: 'fact-if', type: 'ast_node', node: 'If', ancestors: [] },
+        {
+          id: 'fact-comparison', type: 'comparison', operator: '>=', constant: 10,
+          ownerId: 'fact-if', ancestors: ['fact-if'],
+        },
+      ],
+    });
+
+    expect(result.completedBlockIds).toEqual([]);
+    expect(result.partialBlockIds).toEqual(['decision']);
+    expect(result.partialNodeIds).toEqual(['C']);
   });
 
   it('requires distinct fact ids for repeated input and output blocks', () => {
