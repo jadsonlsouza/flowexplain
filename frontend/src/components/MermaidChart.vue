@@ -11,6 +11,10 @@ const props = defineProps({
     type: Array,
     default: () => [],
   },
+  partialNodeIds: {
+    type: Array,
+    default: () => [],
+  },
   activeNodeId: {
     type: String,
     default: '',
@@ -94,12 +98,17 @@ function getNodeLabel(element) {
 
 function applyNodeClasses() {
   const completedIds = new Set(props.completedNodeIds.map(String));
+  const partialIds = new Set(props.partialNodeIds.map(String));
   const activeId = props.activeNodeId ? String(props.activeNodeId) : '';
 
   chartRoot.value?.querySelectorAll('.node').forEach((nodeElement) => {
     const nodeId = nodeElement.dataset.nodeId || getNodeId(nodeElement);
 
     nodeElement.classList.toggle('is-completed-node', completedIds.has(nodeId));
+    nodeElement.classList.toggle(
+      'is-partial-node',
+      !completedIds.has(nodeId) && partialIds.has(nodeId),
+    );
     nodeElement.classList.toggle('is-active-node', Boolean(activeId) && nodeId === activeId);
   });
 }
@@ -168,7 +177,7 @@ onBeforeUnmount(removeNodeListeners);
 
 watch(() => props.code, renderChart);
 watch(
-  () => [props.completedNodeIds, props.activeNodeId],
+  () => [props.completedNodeIds, props.partialNodeIds, props.activeNodeId],
   () => {
     applyNodeClasses();
   },
@@ -224,6 +233,20 @@ watch(
 
 .mermaid-chart-canvas :deep(.node.is-completed-node .nodeLabel) {
   color: #14532d !important;
+}
+
+.mermaid-chart-canvas :deep(.node.is-partial-node rect),
+.mermaid-chart-canvas :deep(.node.is-partial-node polygon),
+.mermaid-chart-canvas :deep(.node.is-partial-node circle),
+.mermaid-chart-canvas :deep(.node.is-partial-node ellipse),
+.mermaid-chart-canvas :deep(.node.is-partial-node path) {
+  fill: #ffedd5 !important;
+  stroke: #ea580c !important;
+  stroke-width: 2px !important;
+}
+
+.mermaid-chart-canvas :deep(.node.is-partial-node .nodeLabel) {
+  color: #9a3412 !important;
 }
 
 .mermaid-chart-canvas :deep(.node.is-active-node) {

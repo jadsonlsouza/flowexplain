@@ -51,6 +51,35 @@ describe('MermaidChart', () => {
     expect(nodes[1].classes()).toContain('is-completed-node');
   });
 
+  it('marks supplied partial mermaid nodes', async () => {
+    const wrapper = mount(MermaidChart, {
+      props: {
+        code: 'flowchart TD\nA --> B',
+        partialNodeIds: ['B'],
+      },
+    });
+
+    await flushPromises();
+
+    expect(wrapper.find('#flowchart-A-0').classes()).not.toContain('is-partial-node');
+    expect(wrapper.find('#flowchart-B-1').classes()).toContain('is-partial-node');
+  });
+
+  it('keeps a completed node green when it is also partial', async () => {
+    const wrapper = mount(MermaidChart, {
+      props: {
+        code: 'flowchart TD\nA --> B',
+        completedNodeIds: ['B'],
+        partialNodeIds: ['B'],
+      },
+    });
+
+    await flushPromises();
+
+    expect(wrapper.find('#flowchart-B-1').classes()).toContain('is-completed-node');
+    expect(wrapper.find('#flowchart-B-1').classes()).not.toContain('is-partial-node');
+  });
+
   it('emits node-click with the clicked node id and label', async () => {
     const wrapper = mount(MermaidChart, {
       props: {
