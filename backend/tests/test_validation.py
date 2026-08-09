@@ -215,6 +215,17 @@ def test_normalize_rejects_unknown_requirement_fields():
         normalize_generated_payload(payload, "Prompt", "while n != 0: pass")
 
 
+def test_normalize_rejects_unbound_comparison_requirement():
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {
+        "allOf": [{"type": "comparison", "name": "!="}],
+        "anyOf": [],
+    }
+
+    with pytest.raises(GeneratedPayloadError, match="comparison must bind a variable, constant, and owner"):
+        normalize_generated_payload(payload, "Prompt", "while n != 0: pass")
+
+
 @pytest.mark.parametrize(
     ("rubric", "error"),
     [
@@ -299,3 +310,141 @@ def test_normalize_rejects_non_scalar_assignment_constants(constant):
 
     with pytest.raises(GeneratedPayloadError, match="constant must be a scalar JSON value"):
         normalize_generated_payload(payload, "Prompt", "total = 0")
+
+
+def test_normalize_accepts_the_enumerated_occurrence_order_and_scope_contract():
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {
+        "allOf": [
+            {
+                "type": "ast_node",
+                "node": "While",
+                "bindNode": "sales_loop",
+                "afterRef": "first_read",
+            },
+            {
+                "type": "comparison",
+                "name": "!=",
+                "constant": 0,
+                "variableBind": "sale",
+                "ownerRef": "sales_loop",
+            },
+            {
+                "type": "assignment",
+                "targetBind": "total",
+                "constant": 0,
+                "bindOccurrence": "total_init",
+                "beforeRef": "sales_loop",
+                "outsideRef": "sales_loop",
+            },
+            {
+                "type": "call",
+                "name": "input",
+                "targetRef": "sale",
+                "parentRef": "sales_loop",
+                "afterRef": "sum_step",
+            },
+        ],
+        "anyOf": [
+            {
+                "allOf": [
+                    {
+                        "type": "accumulation",
+                        "targetRef": "total",
+                        "sourceRef": "sale",
+                        "operator": "+=",
+                        "form": "augmented",
+                        "bindOccurrence": "sum_step",
+                        "parentRef": "sales_loop",
+                    }
+                ]
+            },
+            {
+                "allOf": [
+                    {
+                        "type": "accumulation",
+                        "targetRef": "total",
+                        "sourceRef": "sale",
+                        "operator": "+",
+                        "form": "self_add",
+                        "bindOccurrence": "sum_step",
+                        "parentRef": "sales_loop",
+                    }
+                ]
+            },
+        ],
+    }
+
+    normalized = normalize_generated_payload(payload, "Prompt", "while sale != 0: pass")
+
+    assert normalized["blocks"][0]["rubric"] == payload["blocks"][0]["rubric"]
+
+
+@pytest.mark.parametrize(
+    ("requirement", "error"),
+    [
+        ({"type": "ast_node", "node": "Pass"}, "unsupported ast_node node"),
+        ({"type": "comparison", "name": "is"}, "unsupported comparison operator"),
+        ({"type": "operator", "name": "**"}, "unsupported operator"),
+        (
+            {"type": "accumulation", "form": "subtraction", "targetBind": "total"},
+            "unsupported accumulation form",
+        ),
+        (
+            {
+                "type": "accumulation",
+                "form": "self_add",
+                "operator": "-=",
+                "targetBind": "total",
+            },
+            "self_add requires the \+ operator",
+        ),
+        ({"type": "call", "name": "input", "role": "update"}, "unknown rubric field: role"),
+    ],
+)
+def test_normalize_rejects_values_the_extractor_contract_cannot_emit(requirement, error):
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {"allOf": [requirement], "anyOf": []}
+
+    with pytest.raises(GeneratedPayloadError, match=error):
+        normalize_generated_payload(payload, "Prompt", "pass")
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        {"type": "comparison", "name": "!=", "variableBind": []},
+        {"type": "call", "name": "input", "targetRef": False},
+        {"type": "output_text", "value": "Total", "afterRef": {}},
+        {"type": "assignment", "targetBind": "total", "bindOccurrence": " "},
+    ],
+)
+def test_normalize_rejects_malformed_binding_fields_symmetrically(requirement):
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {"allOf": [requirement], "anyOf": []}
+
+    with pytest.raises(GeneratedPayloadError, match="must be a non-empty string"):
+        normalize_generated_payload(payload, "Prompt", "pass")
+
+
+def test_normalize_rejects_non_scalar_comparison_constants():
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {
+        "allOf": [{"type": "comparison", "name": "!=", "constant": []}],
+        "anyOf": [],
+    }
+
+    with pytest.raises(GeneratedPayloadError, match="constant must be a scalar JSON value"):
+        normalize_generated_payload(payload, "Prompt", "while value != 0: pass")
+
+
+@pytest.mark.parametrize("requirement_type", ["assignment", "accumulation"])
+def test_normalize_rejects_scope_only_selectorless_requirements(requirement_type):
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {
+        "allOf": [{"type": requirement_type, "insideRef": "loop"}],
+        "anyOf": [],
+    }
+
+    with pytest.raises(GeneratedPayloadError, match="must contain at least one selector"):
+        normalize_generated_payload(payload, "Prompt", "pass")

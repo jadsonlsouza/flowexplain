@@ -14,16 +14,19 @@ class MissingAIConfiguration(RuntimeError):
 STRUCTURAL_RUBRIC_CONTRACT = """
 rubric deve ser sempre um objeto JSON com allOf e anyOf. allOf contém requisitos simultaneamente obrigatórios. anyOf contém grupos completos de alternativas; só use alternativas quando forem explicitamente equivalentes no código gabarito.
 Cada requisito precisa usar exatamente um destes formatos:
-- ast_node: {"type":"ast_node","node":"While","bindNode":"sales_loop","insideRef":"outer_loop","role":"condition"}
-- comparison: {"type":"comparison","name":"!=","constant":0,"variableBind":"sale","variableRef":"sale","ownerRef":"sales_loop","insideRef":"sales_loop"}
-- call: {"type":"call","name":"input","targetBind":"sale","targetRef":"sale","insideRef":"sales_loop","role":"update"}
-- assignment: {"type":"assignment","targetBind":"total","targetRef":"total","constant":0,"insideRef":"sales_loop"}
-- accumulation: {"type":"accumulation","targetBind":"total","targetRef":"total","sourceBind":"sale","sourceRef":"sale","insideRef":"sales_loop","form":"self_add"}
-- operator: {"type":"operator","name":"+=","insideRef":"sales_loop"}
-- output_text: {"type":"output_text","value":"Total"}
-While, For e If nunca são equivalentes. == e != nunca são equivalentes. Os nomes das variáveis podem mudar, mas as relações de destino, origem, proprietário e escopo precisam permanecer consistentes por meio de Bind e Ref.
+- ast_node: {"type":"ast_node","node":"While","bindNode":"sales_loop","afterRef":"first_read"}. node só pode ser If, While, For, FunctionDef, Return, Assign, AnnAssign, AugAssign ou Expr.
+- comparison: {"type":"comparison","name":"!=","constant":0,"variableBind":"sale","variableRef":"sale","ownerRef":"sales_loop"}. name só pode ser ==, !=, <, <=, > ou >=. Toda comparison deve incluir constant, variableBind ou variableRef e ownerRef.
+- call: {"type":"call","name":"input","targetBind":"sale","targetRef":"sale","bindOccurrence":"read_again","parentRef":"sales_loop","afterRef":"sum_step"}
+- assignment: {"type":"assignment","targetBind":"total","targetRef":"total","constant":0,"beforeRef":"sales_loop","outsideRef":"sales_loop"}
+- accumulation: {"type":"accumulation","targetBind":"total","targetRef":"total","sourceBind":"sale","sourceRef":"sale","operator":"+=","form":"augmented","bindOccurrence":"sum_step","parentRef":"sales_loop"}. form só pode ser augmented ou self_add; augmented usa operator += e self_add usa operator +.
+- operator: {"type":"operator","name":"+=","insideRef":"sales_loop"}. name só pode ser ==, !=, <, <=, >, >=, +, -, *, /, %, +=, -=, *=, /= ou %=.
+- output_text: {"type":"output_text","value":"Total","afterRef":"sales_loop","outsideRef":"sales_loop"}
+bindOccurrence e bindNode nomeiam a ocorrência de uma instrução. beforeRef e afterRef preservam a ordem lexical; insideRef exige descendência, parentRef exige o pai estrutural direto e outsideRef exige que a ocorrência esteja fora da estrutura referenciada.
+While, For e If nunca são equivalentes. == e != nunca são equivalentes. Os nomes das variáveis podem mudar, mas as relações de destino, origem, proprietário, ocorrência, ordem e escopo precisam permanecer consistentes por meio de Bind e Ref.
+Para comparações entre uma variável e uma constante, name deve ser o operador normalizado do ponto de vista da variável: 0 < x usa name >, enquanto x < 0 usa name <.
 Exemplo completo de rubrica para o ciclo de vendas:
 {"allOf":[{"type":"ast_node","node":"While","bindNode":"sales_loop"},{"type":"comparison","name":"!=","constant":0,"variableBind":"sale","ownerRef":"sales_loop"}],"anyOf":[]}
+Para a soma das vendas, declare as formas exatas como alternativas completas: {"allOf":[{"type":"assignment","targetBind":"total","constant":0,"beforeRef":"sales_loop","outsideRef":"sales_loop"},{"type":"call","name":"input","targetRef":"sale","parentRef":"sales_loop","afterRef":"sum_step"}],"anyOf":[{"allOf":[{"type":"accumulation","targetRef":"total","sourceRef":"sale","operator":"+=","form":"augmented","bindOccurrence":"sum_step","parentRef":"sales_loop"}]},{"allOf":[{"type":"accumulation","targetRef":"total","sourceRef":"sale","operator":"+","form":"self_add","bindOccurrence":"sum_step","parentRef":"sales_loop"}]}]}
 Um bloco não pode usar uma chamada, atribuição ou comparação genérica isolada quando o código gabarito fornece estrutura, operandos, escopo ou relações entre variáveis.
 Todo bloco Mermaid que não seja Início ou Fim deve ter pelo menos um requisito estrutural válido em allOf ou em um grupo allOf de anyOf. Nunca retorne rubric como texto, lista solta, acceptedEvidence ou explicação.
 """.strip()

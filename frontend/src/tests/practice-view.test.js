@@ -38,6 +38,20 @@ const astCall = (name, args, lineno) => astNode('Call', {
   args,
   keywords: [],
 }, lineno);
+const astBinary = (left, operator, right, lineno) => astNode('BinOp', {
+  left,
+  op: astNode(operator, {}, lineno),
+  right,
+}, lineno);
+const astAssignment = (target, value, lineno) => astNode('Assign', {
+  targets: [astName(target, lineno)],
+  value,
+}, lineno);
+const astAugAssignment = (target, operator, value, lineno) => astNode('AugAssign', {
+  target: astName(target, lineno),
+  op: astNode(operator, {}, lineno),
+  value,
+}, lineno);
 const astInputAssignment = (target, lineno) => astNode('Assign', {
   targets: [astName(target, lineno)],
   value: astCall('int', [astCall('input', [], lineno)], lineno),
@@ -59,6 +73,11 @@ const astModule = (body = []) => astNode('Module', { body }, 1, body.length || 1
 
 function completedNodeIds(wrapper) {
   return wrapper.findComponent(MermaidChart).props('completedNodeIds');
+}
+
+async function flushLiveAnalysis() {
+  await new Promise((resolve) => setTimeout(resolve, 220));
+  await flushPromises();
 }
 
 describe('App teacher workflow', () => {
@@ -347,7 +366,12 @@ describe('PracticeView', () => {
       {
         ...legacySalesExercise.blocks[0],
         rubric: {
-          allOf: [{ type: 'call', name: 'input', targetBind: 'sale' }],
+          allOf: [{
+            type: 'call',
+            name: 'input',
+            targetBind: 'sale',
+            bindOccurrence: 'firstRead',
+          }],
           anyOf: [],
         },
       },
@@ -355,7 +379,12 @@ describe('PracticeView', () => {
         ...legacySalesExercise.blocks[1],
         rubric: {
           allOf: [
-            { type: 'ast_node', node: 'While', bindNode: 'salesLoop' },
+            {
+              type: 'ast_node',
+              node: 'While',
+              bindNode: 'salesLoop',
+              afterRef: 'firstRead',
+            },
             {
               type: 'comparison',
               name: '!=',
@@ -371,28 +400,56 @@ describe('PracticeView', () => {
         ...legacySalesExercise.blocks[2],
         rubric: {
           allOf: [
-            { type: 'assignment', targetBind: 'total', constant: 0 },
             {
-              type: 'accumulation',
-              targetRef: 'total',
-              sourceRef: 'sale',
-              insideRef: 'salesLoop',
-              form: 'augmented',
+              type: 'assignment',
+              targetBind: 'total',
+              constant: 0,
+              beforeRef: 'salesLoop',
+              outsideRef: 'salesLoop',
             },
             {
               type: 'call',
               name: 'input',
               targetRef: 'sale',
-              insideRef: 'salesLoop',
+              parentRef: 'salesLoop',
+              afterRef: 'sumStep',
             },
           ],
-          anyOf: [],
+          anyOf: [
+            {
+              allOf: [{
+                type: 'accumulation',
+                targetRef: 'total',
+                sourceRef: 'sale',
+                operator: '+=',
+                form: 'augmented',
+                bindOccurrence: 'sumStep',
+                parentRef: 'salesLoop',
+              }],
+            },
+            {
+              allOf: [{
+                type: 'accumulation',
+                targetRef: 'total',
+                sourceRef: 'sale',
+                operator: '+',
+                form: 'self_add',
+                bindOccurrence: 'sumStep',
+                parentRef: 'salesLoop',
+              }],
+            },
+          ],
         },
       },
       {
         ...legacySalesExercise.blocks[3],
         rubric: {
-          allOf: [{ type: 'output_text', value: 'Total arrecadado:' }],
+          allOf: [{
+            type: 'output_text',
+            value: 'Total arrecadado:',
+            afterRef: 'salesLoop',
+            outsideRef: 'salesLoop',
+          }],
           anyOf: [],
         },
       },
@@ -450,6 +507,119 @@ describe('PracticeView', () => {
         }, 6),
       ]),
     ],
+    [
+      'x = int(input())\ntotal = 0\nwhile x != 0:\n    total = total + x\n    x = int(input())\nprint("Total arrecadado:", total)',
+      astModule([
+        astInputAssignment('x', 1),
+        astAssignment('total', astConstant(0, 2), 2),
+        astControl('While', astComparison('x', 'NotEq', 0, 3), [
+          astAssignment('total', astBinary(astName('total', 4), 'Add', astName('x', 4), 4), 4),
+          astInputAssignment('x', 5),
+        ], 3),
+        astPrint('Total arrecadado:', 6),
+      ]),
+    ],
+    [
+      'x = int(input())\ntotal = 0\nwhile x != 0:\n    total -= x\n    x = int(input())\nprint("Total arrecadado:", total)',
+      astModule([
+        astInputAssignment('x', 1),
+        astAssignment('total', astConstant(0, 2), 2),
+        astControl('While', astComparison('x', 'NotEq', 0, 3), [
+          astAugAssignment('total', 'Sub', astName('x', 4), 4),
+          astInputAssignment('x', 5),
+        ], 3),
+        astPrint('Total arrecadado:', 6),
+      ]),
+    ],
+    [
+      'x = int(input())\ntotal = 0\nwhile x != 0:\n    total *= x\n    x = int(input())\nprint("Total arrecadado:", total)',
+      astModule([
+        astInputAssignment('x', 1),
+        astAssignment('total', astConstant(0, 2), 2),
+        astControl('While', astComparison('x', 'NotEq', 0, 3), [
+          astAugAssignment('total', 'Mult', astName('x', 4), 4),
+          astInputAssignment('x', 5),
+        ], 3),
+        astPrint('Total arrecadado:', 6),
+      ]),
+    ],
+    [
+      'x = int(input())\ntotal = 0\nwhile x != 0:\n    total = total - x\n    x = int(input())\nprint("Total arrecadado:", total)',
+      astModule([
+        astInputAssignment('x', 1),
+        astAssignment('total', astConstant(0, 2), 2),
+        astControl('While', astComparison('x', 'NotEq', 0, 3), [
+          astAssignment('total', astBinary(astName('total', 4), 'Sub', astName('x', 4), 4), 4),
+          astInputAssignment('x', 5),
+        ], 3),
+        astPrint('Total arrecadado:', 6),
+      ]),
+    ],
+    [
+      'x = int(input())\ntotal = 0\nwhile x != 0:\n    total += x + bonus\n    x = int(input())\nprint("Total arrecadado:", total)',
+      astModule([
+        astInputAssignment('x', 1),
+        astAssignment('total', astConstant(0, 2), 2),
+        astControl('While', astComparison('x', 'NotEq', 0, 3), [
+          astAugAssignment(
+            'total',
+            'Add',
+            astBinary(astName('x', 4), 'Add', astName('bonus', 4), 4),
+            4,
+          ),
+          astInputAssignment('x', 5),
+        ], 3),
+        astPrint('Total arrecadado:', 6),
+      ]),
+    ],
+    [
+      'x = int(input())\ntotal = 0\nwhile x != 0:\n    x = int(input())\n    total += x\nprint("Total arrecadado:", total)',
+      astModule([
+        astInputAssignment('x', 1),
+        astAssignment('total', astConstant(0, 2), 2),
+        astControl('While', astComparison('x', 'NotEq', 0, 3), [
+          astInputAssignment('x', 4),
+          astAugAssignment('total', 'Add', astName('x', 5), 5),
+        ], 3),
+        astPrint('Total arrecadado:', 6),
+      ]),
+    ],
+    [
+      'x = int(input())\nwhile x != 0:\n    total = 0\n    total += x\n    x = int(input())\nprint("Total arrecadado:", total)',
+      astModule([
+        astInputAssignment('x', 1),
+        astControl('While', astComparison('x', 'NotEq', 0, 2), [
+          astAssignment('total', astConstant(0, 3), 3),
+          astAugAssignment('total', 'Add', astName('x', 4), 4),
+          astInputAssignment('x', 5),
+        ], 2),
+        astPrint('Total arrecadado:', 6),
+      ]),
+    ],
+    [
+      'x = int(input())\ntotal = 0\nwhile x != 0:\n    total += x\n    x = int(input())\n    print("Total arrecadado:", total)',
+      astModule([
+        astInputAssignment('x', 1),
+        astAssignment('total', astConstant(0, 2), 2),
+        astControl('While', astComparison('x', 'NotEq', 0, 3), [
+          astAugAssignment('total', 'Add', astName('x', 4), 4),
+          astInputAssignment('x', 5),
+          astPrint('Total arrecadado:', 6),
+        ], 3),
+      ]),
+    ],
+    [
+      'x = int(input())\ntotal = 0\nprint("Total arrecadado:", total)\nwhile x != 0:\n    total += x\n    x = int(input())',
+      astModule([
+        astInputAssignment('x', 1),
+        astAssignment('total', astConstant(0, 2), 2),
+        astPrint('Total arrecadado:', 3),
+        astControl('While', astComparison('x', 'NotEq', 0, 4), [
+          astAugAssignment('total', 'Add', astName('x', 5), 5),
+          astInputAssignment('x', 6),
+        ], 4),
+      ]),
+    ],
   ]);
 
   it('upgrades legacy rubrics once and reevaluates the current code', async () => {
@@ -488,7 +658,7 @@ describe('PracticeView', () => {
 
     const editor = wrapper.get('textarea[aria-label="Código Python do aluno"]');
     await editor.setValue('number = int(input())');
-    await flushPromises();
+    await flushLiveAnalysis();
 
     expect(api.regenerateRubrics).not.toHaveBeenCalled();
     expect(wrapper.get('[data-testid="upgrade-rubrics-button"]').text()).toBe('Atualizar critérios');
@@ -506,6 +676,38 @@ describe('PracticeView', () => {
     expect(workerClient.generateFlowTree).toHaveBeenCalledTimes(2);
     expect(workerClient.generateFlowTree).toHaveBeenLastCalledWith('number = int(input())');
     expect(wrapper.text()).toContain('1 de 1 blocos');
+  });
+
+  it('preserves legacy data and shows an actionable rubric-upgrade failure', async () => {
+    const api = {
+      getExercise: vi.fn(async () => legacySalesExercise),
+      regenerateRubrics: vi.fn(async () => {
+        throw new Error('Servico de criterios indisponivel.');
+      }),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({ syntaxOk: true, tree: astModule() })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'sales-acceptance', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    await wrapper.get('[data-testid="upgrade-rubrics-button"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="upgrade-rubrics-error"]').text()).toContain(
+      'Servico de criterios indisponivel.',
+    );
+    expect(wrapper.get('[data-testid="upgrade-rubrics-error"]').text()).toContain('Tente novamente');
+    expect(wrapper.get('[data-testid="upgrade-rubrics-button"]').text()).toBe('Atualizar critérios');
+    expect(wrapper.findComponent(MermaidChart).props('code')).toBe(legacySalesExercise.mermaid);
+    expect(workerClient.generateFlowTree).not.toHaveBeenCalled();
   });
 
   it('validates the complete sales flow exactly', async () => {
@@ -547,19 +749,61 @@ describe('PracticeView', () => {
         'x = int(input())\ntotal = 0\nwhile x != 0:\n    total += x\n    x = int(input())\nprint("Total arrecadado:", total)',
         ['read', 'loop', 'accumulate', 'output'],
       ],
+      [
+        'x = int(input())\ntotal = 0\nwhile x != 0:\n    total = total + x\n    x = int(input())\nprint("Total arrecadado:", total)',
+        ['read', 'loop', 'accumulate', 'output'],
+      ],
+      [
+        'x = int(input())\ntotal = 0\nwhile x != 0:\n    total -= x\n    x = int(input())\nprint("Total arrecadado:", total)',
+        ['read', 'loop', 'output'],
+      ],
+      [
+        'x = int(input())\ntotal = 0\nwhile x != 0:\n    total *= x\n    x = int(input())\nprint("Total arrecadado:", total)',
+        ['read', 'loop', 'output'],
+      ],
+      [
+        'x = int(input())\ntotal = 0\nwhile x != 0:\n    total = total - x\n    x = int(input())\nprint("Total arrecadado:", total)',
+        ['read', 'loop', 'output'],
+      ],
+      [
+        'x = int(input())\ntotal = 0\nwhile x != 0:\n    total += x + bonus\n    x = int(input())\nprint("Total arrecadado:", total)',
+        ['read', 'loop', 'output'],
+      ],
+      [
+        'x = int(input())\ntotal = 0\nwhile x != 0:\n    x = int(input())\n    total += x\nprint("Total arrecadado:", total)',
+        ['read', 'loop', 'output'],
+      ],
+      [
+        'x = int(input())\nwhile x != 0:\n    total = 0\n    total += x\n    x = int(input())\nprint("Total arrecadado:", total)',
+        ['read', 'loop', 'output'],
+      ],
+      [
+        'x = int(input())\ntotal = 0\nwhile x != 0:\n    total += x\n    x = int(input())\n    print("Total arrecadado:", total)',
+        ['read', 'loop', 'accumulate'],
+      ],
+      [
+        'x = int(input())\ntotal = 0\nprint("Total arrecadado:", total)\nwhile x != 0:\n    total += x\n    x = int(input())',
+        ['read', 'loop', 'accumulate'],
+      ],
     ];
 
     for (const [code, completedBlockIds] of cases) {
       await editor.setValue(code);
-      await flushPromises();
+      await flushLiveAnalysis();
       expect(wrapper.text()).toContain(`${completedBlockIds.length} de 4 blocos`);
       expect(completedNodeIds(wrapper)).toEqual(
         completedBlockIds.map((blockId) => ({ read: 'B', loop: 'C', accumulate: 'D', output: 'E' })[blockId]),
       );
     }
 
+    await editor.setValue(
+      'x = int(input())\ntotal = 0\nwhile x != 0:\n    total = total + x\n    x = int(input())\nprint("Total arrecadado:", total)',
+    );
+    await flushLiveAnalysis();
+    expect(completedNodeIds(wrapper)).toEqual(['B', 'C', 'D', 'E']);
+
     await editor.setValue('while x != 0:');
-    await flushPromises();
+    await flushLiveAnalysis();
     expect(wrapper.text()).toContain('expected an indented block na linha 1');
     expect(completedNodeIds(wrapper)).toEqual(['B', 'C', 'D', 'E']);
   });
@@ -612,7 +856,7 @@ describe('PracticeView', () => {
     await flushPromises();
 
     await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue('print(10)');
-    await flushPromises();
+    await flushLiveAnalysis();
 
     expect(wrapper.find('[data-testid="reference-flow"]').exists()).toBe(true);
     expect(wrapper.findComponent(MermaidChart).props('code')).toBe(exercise.mermaid);
@@ -640,7 +884,7 @@ describe('PracticeView', () => {
     await flushPromises();
 
     await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue('print(10)');
-    await flushPromises();
+    await flushLiveAnalysis();
 
     expect(wrapper.text()).toContain('Falha no analisador Python.');
     expect(wrapper.text()).toContain('0 de 1 blocos');
@@ -672,7 +916,7 @@ describe('PracticeView', () => {
     await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue(
       'valor = int(input())\nif nota != 0:\n    print("ok")',
     );
-    await flushPromises();
+    await flushLiveAnalysis();
 
     expect(wrapper.text()).toContain('1 de 4 blocos');
     expect(completedNodeIds(wrapper)).toEqual(['B']);
@@ -704,7 +948,7 @@ describe('PracticeView', () => {
     await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue(
       'x = int(input())\nwhile x != 0:\n    print("ok")',
     );
-    await flushPromises();
+    await flushLiveAnalysis();
 
     expect(wrapper.text()).toContain('2 de 4 blocos');
     expect(completedNodeIds(wrapper)).toEqual(['B', 'C']);
@@ -741,9 +985,9 @@ describe('PracticeView', () => {
     await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue(
       'x = int(input())\nwhile x != 0:\n    print("ok")',
     );
-    await flushPromises();
+    await flushLiveAnalysis();
     await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue('while x != 0:');
-    await flushPromises();
+    await flushLiveAnalysis();
 
     expect(wrapper.text()).toContain('expected an indented block na linha 2');
     expect(completedNodeIds(wrapper)).toEqual(['B', 'C']);
@@ -777,9 +1021,9 @@ describe('PracticeView', () => {
     await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue(
       'x = int(input())\nwhile x != 0:\n    print("ok")',
     );
-    await flushPromises();
+    await flushLiveAnalysis();
     await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue('');
-    await flushPromises();
+    await flushLiveAnalysis();
 
     expect(wrapper.text()).toContain('0 de 4 blocos');
     expect(completedNodeIds(wrapper)).toEqual([]);
@@ -841,15 +1085,88 @@ describe('PracticeView', () => {
     await flushPromises();
 
     await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue('nota = input()\ncomentario = input()');
-    await flushPromises();
+    await flushLiveAnalysis();
     expect(wrapper.text()).toContain('2 de 2 blocos');
 
     await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue(
       "nota = input()\ncomentario = input()\nif nota == 5:",
     );
-    await flushPromises();
+    await flushLiveAnalysis();
 
     expect(wrapper.text()).toContain('expected an indented block na linha 3');
     expect(wrapper.text()).toContain('2 de 2 blocos');
+  });
+
+  it('debounces and coalesces local parsing while invalidating stale results immediately', async () => {
+    vi.useFakeTimers();
+    const staleParse = createDeferred();
+    const debouncedExercise = {
+      ...exercise,
+      blocks: [{
+        ...exercise.blocks[0],
+        rubric: {
+          allOf: [{ type: 'call', name: 'input', targetBind: 'value' }],
+          anyOf: [],
+        },
+      }],
+    };
+    let wrapper;
+
+    try {
+      const api = {
+        getExercise: vi.fn(async () => debouncedExercise),
+        regenerateRubrics: vi.fn(),
+        requestHint: vi.fn(),
+        requestFinalReview: vi.fn(),
+      };
+      const workerClient = {
+        generateFlowTree: vi.fn((code) => {
+          if (code === 'first = input()') {
+            return staleParse.promise;
+          }
+          return Promise.resolve({
+            syntaxOk: true,
+            tree: astModule([astInputAssignment('latest', 1)]),
+          });
+        }),
+        runCode: vi.fn(),
+        terminate: vi.fn(),
+      };
+      wrapper = mount(PracticeView, {
+        props: { api, exerciseId: 'e1', workerClient },
+        global: { stubs: { MermaidChart: true } },
+      });
+      await flushPromises();
+      const editor = wrapper.get('textarea[aria-label="Código Python do aluno"]');
+
+      await editor.setValue('first = input()');
+      expect(workerClient.generateFlowTree).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(workerClient.generateFlowTree).toHaveBeenCalledTimes(1);
+
+      await editor.setValue('second = input()');
+      await editor.setValue('latest = input()');
+      staleParse.resolve({
+        syntaxOk: true,
+        tree: astModule([astInputAssignment('first', 1)]),
+      });
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('0 de 1 blocos');
+      expect(workerClient.generateFlowTree).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(250);
+      await flushPromises();
+
+      expect(workerClient.generateFlowTree).toHaveBeenCalledTimes(2);
+      expect(workerClient.generateFlowTree).toHaveBeenLastCalledWith('latest = input()');
+      expect(wrapper.text()).toContain('1 de 1 blocos');
+      expect(api.regenerateRubrics).not.toHaveBeenCalled();
+      expect(api.requestHint).not.toHaveBeenCalled();
+      expect(api.requestFinalReview).not.toHaveBeenCalled();
+    } finally {
+      wrapper?.unmount();
+      vi.useRealTimers();
+    }
   });
 });

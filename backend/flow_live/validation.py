@@ -12,14 +12,26 @@ NODE_DECLARATION_PATTERN = re.compile(
     r"(?:^|(?<=[\s>-]))([A-Za-z][\w-]*)\s*(\(\[.*?\]\)|\[/.*?/\]|\[.*?\]|\{.*?\}|\(.*?\))",
     re.MULTILINE,
 )
+OCCURRENCE_FIELDS = {
+    "bindOccurrence",
+    "insideRef",
+    "parentRef",
+    "outsideRef",
+    "beforeRef",
+    "afterRef",
+}
 REQUIREMENT_FIELDS = {
-    "ast_node": {"type", "node", "bindNode", "insideRef", "role"},
-    "comparison": {"type", "name", "constant", "variableBind", "variableRef", "ownerRef", "insideRef"},
-    "call": {"type", "name", "targetBind", "targetRef", "insideRef", "role"},
-    "assignment": {"type", "targetBind", "targetRef", "constant", "insideRef"},
-    "accumulation": {"type", "targetBind", "targetRef", "sourceBind", "sourceRef", "insideRef", "form"},
-    "operator": {"type", "name", "insideRef"},
-    "output_text": {"type", "value"},
+    "ast_node": {"type", "node", "bindNode"} | OCCURRENCE_FIELDS,
+    "comparison": {
+        "type", "name", "constant", "variableBind", "variableRef", "ownerRef",
+    } | OCCURRENCE_FIELDS,
+    "call": {"type", "name", "targetBind", "targetRef"} | OCCURRENCE_FIELDS,
+    "assignment": {"type", "targetBind", "targetRef", "constant"} | OCCURRENCE_FIELDS,
+    "accumulation": {
+        "type", "targetBind", "targetRef", "sourceBind", "sourceRef", "operator", "form",
+    } | OCCURRENCE_FIELDS,
+    "operator": {"type", "name"} | OCCURRENCE_FIELDS,
+    "output_text": {"type", "value"} | OCCURRENCE_FIELDS,
 }
 REQUIRED_REQUIREMENT_FIELDS = {
     "ast_node": "node",
@@ -29,13 +41,29 @@ REQUIRED_REQUIREMENT_FIELDS = {
     "output_text": "value",
 }
 MINIMUM_SELECTOR_FIELDS = {
-    "assignment": {"targetBind", "targetRef", "constant", "insideRef"},
-    "accumulation": {"targetBind", "targetRef", "sourceBind", "sourceRef", "insideRef", "form"},
+    "assignment": {"targetBind", "targetRef", "constant"},
+    "accumulation": {"targetBind", "targetRef", "sourceBind", "sourceRef", "operator", "form"},
 }
-STRING_SELECTOR_FIELDS = {
-    "assignment": {"targetBind", "targetRef", "insideRef"},
-    "accumulation": {"targetBind", "targetRef", "sourceBind", "sourceRef", "insideRef", "form"},
+COMPARISON_REQUIRED_SELECTORS = {"constant", "ownerRef"}
+COMPARISON_VARIABLE_SELECTORS = {"variableBind", "variableRef"}
+REFERENCE_FIELDS = OCCURRENCE_FIELDS | {
+    "bindNode",
+    "variableBind",
+    "variableRef",
+    "ownerRef",
+    "targetBind",
+    "targetRef",
+    "sourceBind",
+    "sourceRef",
 }
+AST_NODE_NAMES = {"If", "While", "For", "FunctionDef", "Return", "Assign", "AnnAssign", "AugAssign", "Expr"}
+COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
+ARITHMETIC_OPERATORS = {"+", "-", "*", "/", "%"}
+OPERATOR_NAMES = COMPARISON_OPERATORS | ARITHMETIC_OPERATORS | {
+    f"{operator}=" for operator in ARITHMETIC_OPERATORS
+}
+ACCUMULATION_FORMS = {"augmented", "self_add"}
+ACCUMULATION_OPERATORS = {"+=", "+"}
 
 
 def extract_mermaid_node_ids(mermaid):
@@ -280,18 +308,52 @@ def normalize_requirements(requirements, label):
             or not requirement[required_field].strip()
         ):
             raise GeneratedPayloadError(f"{item_label} {required_field} must be a non-empty string.")
-        selector_fields = MINIMUM_SELECTOR_FIELDS.get(requirement_type, set())
-        if selector_fields and not any(field in requirement for field in selector_fields):
-            raise GeneratedPayloadError(f"{item_label} must contain at least one selector.")
-        for field in STRING_SELECTOR_FIELDS.get(requirement_type, set()):
+        for field in REFERENCE_FIELDS:
             if field in requirement and (
                 not isinstance(requirement[field], str)
                 or not requirement[field].strip()
             ):
                 raise GeneratedPayloadError(f"{item_label} {field} must be a non-empty string.")
-        if requirement_type == "assignment" and "constant" in requirement:
+        selector_fields = MINIMUM_SELECTOR_FIELDS.get(requirement_type, set())
+        if selector_fields and not any(field in requirement for field in selector_fields):
+            raise GeneratedPayloadError(f"{item_label} must contain at least one selector.")
+        if "constant" in requirement:
             constant = requirement["constant"]
             if constant is not None and not isinstance(constant, (str, int, float, bool)):
                 raise GeneratedPayloadError(f"{item_label} constant must be a scalar JSON value.")
+        if requirement_type == "ast_node" and requirement["node"] not in AST_NODE_NAMES:
+            raise GeneratedPayloadError(f"{item_label} unsupported ast_node node: {requirement['node']}")
+        if requirement_type == "comparison" and requirement["name"] not in COMPARISON_OPERATORS:
+            raise GeneratedPayloadError(
+                f"{item_label} unsupported comparison operator: {requirement['name']}"
+            )
+        if requirement_type == "comparison" and (
+            not COMPARISON_REQUIRED_SELECTORS.issubset(requirement)
+            or not any(field in requirement for field in COMPARISON_VARIABLE_SELECTORS)
+        ):
+            raise GeneratedPayloadError(
+                f"{item_label} comparison must bind a variable, constant, and owner."
+            )
+        if requirement_type == "operator" and requirement["name"] not in OPERATOR_NAMES:
+            raise GeneratedPayloadError(f"{item_label} unsupported operator: {requirement['name']}")
+        if requirement_type == "accumulation":
+            form = requirement.get("form")
+            operator = requirement.get("operator")
+            if "form" in requirement and (
+                not isinstance(form, str) or not form.strip()
+            ):
+                raise GeneratedPayloadError(f"{item_label} form must be a non-empty string.")
+            if "operator" in requirement and (
+                not isinstance(operator, str) or not operator.strip()
+            ):
+                raise GeneratedPayloadError(f"{item_label} operator must be a non-empty string.")
+            if form is not None and form not in ACCUMULATION_FORMS:
+                raise GeneratedPayloadError(f"{item_label} unsupported accumulation form: {form}")
+            if form == "self_add" and operator is not None and operator != "+":
+                raise GeneratedPayloadError(f"{item_label} self_add requires the + operator.")
+            if form == "augmented" and operator is not None and operator != "+=":
+                raise GeneratedPayloadError(f"{item_label} augmented requires the += operator.")
+            if operator is not None and operator not in ACCUMULATION_OPERATORS:
+                raise GeneratedPayloadError(f"{item_label} unsupported accumulation operator: {operator}")
         normalized.append(dict(requirement))
     return normalized

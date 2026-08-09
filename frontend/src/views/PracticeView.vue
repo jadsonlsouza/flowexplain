@@ -5,6 +5,7 @@ import PythonEditor from '../components/PythonEditor.vue';
 import StudentFlowPanel from '../components/StudentFlowPanel.vue';
 import { extractAstFacts } from '../lib/astFacts.js';
 import { evaluateBlocks } from '../lib/liveValidator.js';
+import { isCompleteStructuralRubric } from '../lib/structuralMatcher.js';
 import { createWorkerClient } from '../lib/pyodideWorkerClient.js';
 
 const props = defineProps({
@@ -32,16 +33,19 @@ const finalReview = ref('');
 const hintLoading = ref(false);
 const reviewLoading = ref(false);
 const rubricUpgradeLoading = ref(false);
+const rubricUpgradeError = ref('');
 const running = ref(false);
 const activeNode = ref(null);
 const validation = ref({ completedBlockIds: [], completedNodeIds: [], pendingBlockIds: [], error: '' });
 const worker = props.workerClient || createWorkerClient();
 let analyzeRequestId = 0;
+let analyzeTimer = null;
+const liveParseDebounceMs = 180;
 
 const totalBlocks = computed(() => exercise.value?.blocks?.length || 0);
 const completedCount = computed(() => validation.value.completedBlockIds.length);
 const needsRubricUpgrade = computed(() =>
-  exercise.value?.blocks?.some((block) => block.rubric?.legacy || !block.rubric?.allOf),
+  exercise.value?.blocks?.some((block) => !isCompleteStructuralRubric(block.rubric)),
 );
 
 function keepProgressWithError(message) {
@@ -59,13 +63,11 @@ onMounted(async () => {
   });
 });
 
-async function analyzeStudentCode(code) {
+async function analyzeStudentCode(code, requestId) {
   if (!exercise.value) {
     return;
   }
 
-  const requestId = analyzeRequestId + 1;
-  analyzeRequestId = requestId;
   let parsed;
 
   try {
@@ -90,24 +92,50 @@ async function analyzeStudentCode(code) {
   }
 }
 
-watch(studentCode, analyzeStudentCode);
+function scheduleStudentAnalysis(code) {
+  analyzeRequestId += 1;
+  const requestId = analyzeRequestId;
+  if (analyzeTimer !== null) {
+    clearTimeout(analyzeTimer);
+  }
+  analyzeTimer = setTimeout(() => {
+    analyzeTimer = null;
+    void analyzeStudentCode(code, requestId);
+  }, liveParseDebounceMs);
+}
+
+async function analyzeStudentCodeImmediately(code) {
+  if (analyzeTimer !== null) {
+    clearTimeout(analyzeTimer);
+    analyzeTimer = null;
+  }
+  analyzeRequestId += 1;
+  await analyzeStudentCode(code, analyzeRequestId);
+}
+
+watch(studentCode, scheduleStudentAnalysis);
 
 async function upgradeRubrics() {
   if (!exercise.value) {
     return;
   }
 
+  rubricUpgradeError.value = '';
   rubricUpgradeLoading.value = true;
 
   try {
-    exercise.value = await props.api.regenerateRubrics(exercise.value.id);
+    const upgradedExercise = await props.api.regenerateRubrics(exercise.value.id);
+    exercise.value = upgradedExercise;
     validation.value = {
       completedBlockIds: [],
       completedNodeIds: [],
       pendingBlockIds: [],
       error: '',
     };
-    await analyzeStudentCode(studentCode.value);
+    await analyzeStudentCodeImmediately(studentCode.value);
+  } catch (err) {
+    const detail = err?.message || 'O serviço de critérios não respondeu.';
+    rubricUpgradeError.value = `Não foi possível atualizar os critérios. ${detail} Tente novamente.`;
   } finally {
     rubricUpgradeLoading.value = false;
   }
@@ -169,6 +197,11 @@ async function requestFinalReview() {
 }
 
 onBeforeUnmount(() => {
+  analyzeRequestId += 1;
+  if (analyzeTimer !== null) {
+    clearTimeout(analyzeTimer);
+    analyzeTimer = null;
+  }
   worker.terminate?.();
 });
 </script>
@@ -195,6 +228,15 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
+
+      <p
+        v-if="rubricUpgradeError"
+        data-testid="upgrade-rubrics-error"
+        class="status status-error"
+        aria-live="polite"
+      >
+        {{ rubricUpgradeError }}
+      </p>
 
       <div data-testid="reference-flow">
         <MermaidChart

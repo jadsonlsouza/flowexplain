@@ -38,15 +38,35 @@ const augAssign = (target, operator, source, lineno) => node('AugAssign', {
   op: node(operator),
   value: name(source, lineno),
 }, lineno);
+const augAssignValue = (target, operator, value, lineno) => node('AugAssign', {
+  target: name(target, lineno),
+  op: node(operator),
+  value,
+}, lineno);
+const binary = (left, operator, right, lineno) => node('BinOp', {
+  left,
+  op: node(operator),
+  right,
+}, lineno);
 const selfAdd = (target, source, lineno) => assign(target, node('BinOp', {
   left: name(target, lineno),
   op: node('Add'),
   right: name(source, lineno),
 }, lineno), lineno);
+const selfUpdate = (target, operator, right, lineno) => assign(
+  target,
+  binary(name(target, lineno), operator, right, lineno),
+  lineno,
+);
 const compareNameConstant = (target, operator, value, lineno) => node('Compare', {
   left: name(target, lineno),
   ops: [node(operator)],
   comparators: [constant(value, lineno)],
+}, lineno);
+const compareConstantName = (value, operator, target, lineno) => node('Compare', {
+  left: constant(value, lineno),
+  ops: [node(operator)],
+  comparators: [name(target, lineno)],
 }, lineno);
 const whileNode = (test, body, lineno, endLineno = lineno) => node('While', {
   test,
@@ -75,9 +95,15 @@ describe('extractAstFacts', () => {
     const comparison = facts.find((fact) => fact.type === 'comparison');
     const accumulation = facts.find((fact) => fact.type === 'accumulation');
 
-    expect(comparison).toMatchObject({ operator: '!=', target: 'valor', constant: 0, ownerId: loop.id, role: 'condition' });
+    expect(comparison).toMatchObject({
+      operator: '!=',
+      target: 'valor',
+      constant: 0,
+      ownerId: loop.occurrenceId,
+      role: 'condition',
+    });
     expect(accumulation).toMatchObject({ target: 'total', sources: ['valor'], operator: '+=', form: 'augmented' });
-    expect(accumulation.ancestors).toContain(loop.id);
+    expect(accumulation.ancestors).toContain(loop.occurrenceId);
   });
 
   it('distinguishes an if comparison from a while comparison', () => {
@@ -176,5 +202,116 @@ describe('extractAstFacts', () => {
     ]));
 
     expect(unresolvedNames).toEqual(['alfa', 'zeta']);
+  });
+
+  it.each([
+    ['Lt', '<', '>'],
+    ['LtE', '<=', '>='],
+    ['Gt', '>', '<'],
+    ['GtE', '>=', '<='],
+  ])('normalizes %s direction from the variable point of view', (astOperator, direct, reversed) => {
+    const directFacts = extractAstFacts(moduleNode([
+      whileNode(compareNameConstant('valor', astOperator, 0, 1), [], 1),
+    ])).facts;
+    const reversedFacts = extractAstFacts(moduleNode([
+      whileNode(compareConstantName(0, astOperator, 'valor', 1), [], 1),
+    ])).facts;
+
+    expect(directFacts.find((fact) => fact.type === 'comparison')).toMatchObject({
+      operator: direct,
+      target: 'valor',
+      constant: 0,
+    });
+    expect(reversedFacts.find((fact) => fact.type === 'comparison')).toMatchObject({
+      operator: reversed,
+      target: 'valor',
+      constant: 0,
+    });
+  });
+
+  it('emits accumulation facts only for exact single-source addition forms', () => {
+    const { facts } = extractAstFacts(moduleNode([
+      augAssign('total', 'Add', 'sale', 1),
+      augAssign('total', 'Sub', 'sale', 2),
+      augAssign('total', 'Mult', 'sale', 3),
+      selfAdd('total', 'sale', 4),
+      selfUpdate('total', 'Sub', name('sale', 5), 5),
+      augAssignValue('total', 'Add', binary(name('sale', 6), 'Add', name('bonus', 6), 6), 6),
+      selfUpdate('total', 'Add', binary(name('sale', 7), 'Add', name('bonus', 7), 7), 7),
+    ]));
+    const accumulations = facts.filter((fact) => fact.type === 'accumulation');
+
+    expect(accumulations).toEqual([
+      expect.objectContaining({
+        line: 1,
+        target: 'total',
+        source: 'sale',
+        operator: '+=',
+        form: 'augmented',
+      }),
+      expect.objectContaining({
+        line: 4,
+        target: 'total',
+        source: 'sale',
+        operator: '+',
+        form: 'self_add',
+      }),
+      expect.objectContaining({
+        line: 6,
+        target: 'total',
+        operator: '+=',
+        form: 'augmented',
+      }),
+    ]);
+    expect(accumulations[2]).not.toHaveProperty('source');
+  });
+
+  it('shares statement occurrence identity across derived facts and preserves lexical order', () => {
+    const { facts } = extractAstFacts(moduleNode([
+      assignInput('sale', 1),
+      whileNode(compareNameConstant('sale', 'NotEq', 0, 2), [
+        augAssign('total', 'Add', 'sale', 3),
+      ], 2, 3),
+      expression(call('print', [constant('Total', 4)], 4), 4),
+    ]));
+    const inputFacts = facts.filter((fact) => fact.line === 1);
+    const loopFacts = facts.filter((fact) => fact.line === 2);
+    const accumulationFacts = facts.filter((fact) => fact.line === 3);
+    const outputFacts = facts.filter((fact) => fact.line === 4);
+
+    for (const statementFacts of [inputFacts, loopFacts, accumulationFacts, outputFacts]) {
+      expect(statementFacts.length).toBeGreaterThan(1);
+      expect(new Set(statementFacts.map((fact) => fact.occurrenceId)).size).toBe(1);
+      expect(statementFacts[0].occurrenceId).toMatch(/^occurrence-/);
+      expect(new Set(statementFacts.map((fact) => fact.order)).size).toBe(1);
+    }
+    expect(inputFacts[0].order).toBeLessThan(loopFacts[0].order);
+    expect(loopFacts[0].order).toBeLessThan(accumulationFacts[0].order);
+    expect(accumulationFacts[0].order).toBeLessThan(outputFacts[0].order);
+
+    const loopOccurrenceId = loopFacts[0].occurrenceId;
+    expect(accumulationFacts[0]).toMatchObject({
+      parentId: loopOccurrenceId,
+      ancestors: [loopOccurrenceId],
+    });
+    expect(outputFacts[0]).toMatchObject({ parentId: '', ancestors: [] });
+  });
+
+  it('does not report a body comparison as the owning loop condition', () => {
+    const { facts } = extractAstFacts(moduleNode([
+      whileNode(compareNameConstant('sale', 'NotEq', 0, 1), [
+        assign('flag', compareNameConstant('other', 'NotEq', 0, 2), 2),
+      ], 1, 2),
+    ]));
+    const loop = facts.find((fact) => fact.type === 'ast_node' && fact.node === 'While');
+    const assignment = facts.find((fact) => fact.type === 'ast_node' && fact.node === 'Assign');
+    const comparisons = facts.filter((fact) => fact.type === 'comparison');
+
+    expect(comparisons.find((fact) => fact.target === 'sale').ownerId).toBe(loop.occurrenceId);
+    expect(comparisons.find((fact) => fact.target === 'other')).toMatchObject({
+      ownerId: assignment.occurrenceId,
+      parentId: loop.occurrenceId,
+      ancestors: [loop.occurrenceId],
+    });
   });
 });

@@ -12,9 +12,28 @@ const operators = {
   Mod: '%',
 };
 
+const reversedComparisons = {
+  '<': '>',
+  '<=': '>=',
+  '>': '<',
+  '>=': '<=',
+  '==': '==',
+  '!=': '!=',
+};
+
 export function extractAstFacts(tree) {
-  const state = { nextId: 1, facts: [], assigned: new Set(), loaded: new Set() };
-  visit(tree, { ancestors: [], ownerId: '', role: 'module' }, state);
+  const state = {
+    nextId: 1,
+    nextOccurrenceId: 1,
+    nextOrder: 1,
+    facts: [],
+    assigned: new Set(),
+    loaded: new Set(),
+    occurrences: new WeakMap(),
+  };
+  visit(tree, {
+    ancestors: [], ownerId: '', parentId: '', occurrenceId: '', order: 0, role: 'module',
+  }, state);
   return {
     facts: state.facts,
     unresolvedNames: [...state.loaded].filter((name) => !state.assigned.has(name)).sort(),
@@ -38,35 +57,45 @@ function visit(value, context, state) {
   }
 
   if (value.type === 'If' || value.type === 'While') {
-    const control = emitNode(value, context, state);
-    visit(fields.test, { ...context, ownerId: control.id, role: 'condition' }, state);
-    visit(fields.body, bodyContext(context, control.id, 'body'), state);
-    visit(fields.orelse, bodyContext(context, control.id, 'orelse'), state);
+    const statementContext = createStatementContext(value, context, state);
+    const control = emitNode(value, statementContext, state);
+    visit(fields.test, {
+      ...statementContext, ownerId: control.occurrenceId, role: 'condition',
+    }, state);
+    visit(fields.body, bodyContext(statementContext, control.occurrenceId, 'body'), state);
+    visit(fields.orelse, bodyContext(statementContext, control.occurrenceId, 'orelse'), state);
     return;
   }
 
   if (value.type === 'For') {
-    const control = emitNode(value, context, state);
+    const statementContext = createStatementContext(value, context, state);
+    const control = emitNode(value, statementContext, state);
     recordAssigned(fields.target, state);
-    visit(fields.iter, { ...context, ownerId: control.id, role: 'iterable' }, state);
-    visit(fields.body, bodyContext(context, control.id, 'body'), state);
-    visit(fields.orelse, bodyContext(context, control.id, 'orelse'), state);
+    visit(fields.iter, {
+      ...statementContext, ownerId: control.occurrenceId, role: 'iterable',
+    }, state);
+    visit(fields.body, bodyContext(statementContext, control.occurrenceId, 'body'), state);
+    visit(fields.orelse, bodyContext(statementContext, control.occurrenceId, 'orelse'), state);
     return;
   }
 
   if (value.type === 'FunctionDef') {
-    const definition = emitNode(value, context, state);
+    const statementContext = createStatementContext(value, context, state);
+    const definition = emitNode(value, statementContext, state);
     if (fields.name) {
       state.assigned.add(fields.name);
     }
     recordFunctionArguments(fields.args, state);
-    visit(fields.body, bodyContext(context, definition.id, 'body'), state);
+    visit(fields.body, bodyContext(statementContext, definition.occurrenceId, 'body'), state);
     return;
   }
 
   if (value.type === 'Return') {
-    emitNode(value, context, state);
-    visit(fields.value, { ...context, role: 'return' }, state);
+    const statementContext = createStatementContext(value, context, state);
+    emitNode(value, statementContext, state);
+    visit(fields.value, {
+      ...statementContext, ownerId: statementContext.occurrenceId, role: 'return',
+    }, state);
     return;
   }
 
@@ -76,8 +105,11 @@ function visit(value, context, state) {
   }
 
   if (value.type === 'Expr') {
-    emitNode(value, context, state);
-    visit(fields.value, { ...context, role: 'expression' }, state);
+    const statementContext = createStatementContext(value, context, state);
+    emitNode(value, statementContext, state);
+    visit(fields.value, {
+      ...statementContext, ownerId: statementContext.occurrenceId, role: 'expression',
+    }, state);
     return;
   }
 
@@ -118,14 +150,20 @@ function visit(value, context, state) {
 
 function visitAssignment(statement, context, state) {
   const fields = fieldsOf(statement);
+  const statementContext = createStatementContext(statement, context, state);
   const targets = statement.type === 'Assign' ? fields.targets || [] : [fields.target];
   const targetNames = targets.flatMap(assignmentTargetNames);
   targetNames.forEach((target) => state.assigned.add(target));
-  emitNode(statement, context, state);
+  emitNode(statement, statementContext, state);
 
   const constant = literalValue(fields.value);
   targetNames.forEach((target) => {
-    emitFact({ type: 'assignment', target, ...(constant !== undefined ? { constant } : {}) }, statement, context, state);
+    emitFact(
+      { type: 'assignment', target, ...(constant !== undefined ? { constant } : {}) },
+      statement,
+      statementContext,
+      state,
+    );
   });
 
   const target = targetNames[0] || '';
@@ -133,44 +171,64 @@ function visitAssignment(statement, context, state) {
     const operator = canonicalOperator(fields.op);
     const augmentedOperator = operator ? `${operator}=` : '';
     if (augmentedOperator) {
-      emitFact({ type: 'operator', operator: augmentedOperator }, statement, context, state);
-      emitFact({
-        type: 'accumulation',
-        target,
-        sources: sourceNames(fields.value),
-        operator: augmentedOperator,
-        form: 'augmented',
-      }, statement, context, state);
+      emitFact({ type: 'operator', operator: augmentedOperator }, statement, statementContext, state);
     }
-  } else if (target && isSelfReferentialBinaryAssignment(fields.value, target)) {
-    const operator = canonicalOperator(fieldsOf(fields.value).op);
-    if (operator) {
-      emitFact({ type: 'operator', operator }, fields.value, context, state);
+    if (operator === '+') {
+      const source = exactName(fields.value);
       emitFact({
         type: 'accumulation',
         target,
         sources: sourceNames(fields.value),
-        operator,
+        ...(source ? { source } : {}),
+        operator: '+=',
+        form: 'augmented',
+      }, statement, statementContext, state);
+    }
+  } else if (target) {
+    const source = exactSelfAddSource(fields.value, target);
+    if (source) {
+      emitFact({
+        type: 'accumulation',
+        target,
+        source,
+        sources: sourceNames(fields.value),
+        operator: '+',
         form: 'self_add',
-      }, statement, context, state);
+      }, statement, statementContext, state);
     }
   }
 
-  visit(fields.value, target ? { ...context, target } : context, state);
+  visit(fields.value, {
+    ...statementContext,
+    ownerId: statementContext.occurrenceId,
+    ...(target ? { target } : {}),
+  }, state);
 }
 
 function visitComparison(node, context, state) {
   const fields = fieldsOf(node);
   const values = [fields.left, ...(fields.comparators || [])];
   (fields.ops || []).forEach((operatorNode, index) => {
-    const operator = canonicalOperator(operatorNode);
+    let operator = canonicalOperator(operatorNode);
     if (!operator) {
       return;
     }
     const left = values[index];
     const right = values[index + 1];
-    const target = nameOf(left) || nameOf(right);
-    const constant = literalValue(left) ?? literalValue(right);
+    const leftName = nameOf(left);
+    const rightName = nameOf(right);
+    const leftIsConstant = left?.type === 'Constant';
+    const rightIsConstant = right?.type === 'Constant';
+    const target = leftName || rightName;
+    let constant;
+    if (leftIsConstant) {
+      constant = literalValue(left);
+    } else if (rightIsConstant) {
+      constant = literalValue(right);
+    }
+    if (leftIsConstant && rightName) {
+      operator = reversedComparisons[operator] || operator;
+    }
     emitFact({
       type: 'comparison',
       operator,
@@ -206,12 +264,18 @@ function emitNode(node, context, state) {
 }
 
 function emitFact(properties, node, context, state) {
+  const occurrence = context.occurrenceId
+    ? { id: context.occurrenceId, order: context.order }
+    : occurrenceFor(node, state);
   const fact = {
     id: `fact-${state.nextId}`,
+    occurrenceId: occurrence.id,
+    order: occurrence.order,
     ...properties,
     ...sourceLocation(node),
     ...(context.role ? { role: context.role } : {}),
     ...(context.ownerId ? { ownerId: context.ownerId } : {}),
+    parentId: context.parentId || '',
     ancestors: [...context.ancestors],
   };
   state.nextId += 1;
@@ -224,13 +288,51 @@ function bodyContext(context, ownerId, role) {
     ...context,
     ancestors: [...context.ancestors, ownerId],
     ownerId,
+    parentId: ownerId,
+    occurrenceId: '',
+    order: 0,
     role,
   };
 }
 
-function isSelfReferentialBinaryAssignment(value, target) {
+function createStatementContext(node, context, state) {
+  const occurrence = occurrenceFor(node, state);
+  return {
+    ...context,
+    occurrenceId: occurrence.id,
+    order: occurrence.order,
+    parentId: context.ownerId || '',
+  };
+}
+
+function occurrenceFor(node, state) {
+  if (state.occurrences.has(node)) {
+    return state.occurrences.get(node);
+  }
+  const occurrence = {
+    id: `occurrence-${state.nextOccurrenceId}`,
+    order: state.nextOrder,
+  };
+  state.nextOccurrenceId += 1;
+  state.nextOrder += 1;
+  state.occurrences.set(node, occurrence);
+  return occurrence;
+}
+
+function exactSelfAddSource(value, target) {
   const fields = fieldsOf(value);
-  return value?.type === 'BinOp' && nameOf(fields.left) === target && Boolean(canonicalOperator(fields.op));
+  if (
+    value?.type !== 'BinOp'
+    || canonicalOperator(fields.op) !== '+'
+    || nameOf(fields.left) !== target
+  ) {
+    return '';
+  }
+  return exactName(fields.right);
+}
+
+function exactName(value) {
+  return value?.type === 'Name' ? nameOf(value) : '';
 }
 
 function sourceNames(value) {

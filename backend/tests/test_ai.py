@@ -70,6 +70,7 @@ def test_generation_prompt_keeps_flow_explain_mermaid_rules():
     assert "== e != nunca são equivalentes" in system_prompt
     assert "nomes das variáveis podem mudar" in system_prompt
     assert "ownerRef" in system_prompt
+    assert "Toda comparison deve incluir constant, variableBind ou variableRef e ownerRef" in system_prompt
     assert "insideRef" in system_prompt
     assert (
         '{"allOf":[{"type":"ast_node","node":"While","bindNode":"sales_loop"},'
@@ -108,6 +109,32 @@ def test_rubric_upgrade_prompt_reuses_the_strict_structural_contract():
     ) in system_prompt
     assert "chamada, atribuição ou comparação genérica isolada" in system_prompt
     assert "Todo bloco Mermaid que não seja Início ou Fim" in system_prompt
+
+
+def test_structural_prompt_advertises_only_the_checkable_enumerated_contract():
+    generation_prompt = build_exercise_generation_messages(
+        prompt="Leia vendas ate zero.",
+        reference_code=(
+            "sale = int(input())\ntotal = 0\nwhile sale != 0:\n"
+            "    total += sale\n    sale = int(input())\nprint(total)"
+        ),
+        subject="Repeticao",
+        examples=[],
+    )[0]["content"]
+    upgrade_prompt = build_rubric_upgrade_messages(exercise_fixture())[0]["content"]
+
+    for prompt in (generation_prompt, upgrade_prompt):
+        assert "bindOccurrence" in prompt
+        assert "beforeRef" in prompt
+        assert "afterRef" in prompt
+        assert "parentRef" in prompt
+        assert "outsideRef" in prompt
+        assert "augmented ou self_add" in prompt
+        assert "operador normalizado do ponto de vista da variável" in prompt
+        assert '"operator":"+="' in prompt
+        assert '"operator":"+"' in prompt
+        assert '"role":"update"' not in prompt
+        assert '"role":"condition"' not in prompt
 
 
 def test_rubric_upgrade_payload_contains_only_reference_flow_and_block_identity():

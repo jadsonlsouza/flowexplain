@@ -129,7 +129,14 @@ class SalesRubricAssistant(FakeGenerator):
                     "label": "Ler valor",
                     "kind": "input",
                     "rubric": {
-                        "allOf": [{"type": "call", "name": "input", "targetBind": "sale"}],
+                        "allOf": [
+                            {
+                                "type": "call",
+                                "name": "input",
+                                "targetBind": "sale",
+                                "bindOccurrence": "first_read",
+                            }
+                        ],
                         "anyOf": [],
                     },
                     "hint": "Leia o proximo valor.",
@@ -141,7 +148,12 @@ class SalesRubricAssistant(FakeGenerator):
                     "kind": "decision",
                     "rubric": {
                         "allOf": [
-                            {"type": "ast_node", "node": "While", "bindNode": "salesLoop"},
+                            {
+                                "type": "ast_node",
+                                "node": "While",
+                                "bindNode": "salesLoop",
+                                "afterRef": "first_read",
+                            },
                             {
                                 "type": "comparison",
                                 "name": "!=",
@@ -161,22 +173,49 @@ class SalesRubricAssistant(FakeGenerator):
                     "kind": "process",
                     "rubric": {
                         "allOf": [
-                            {"type": "assignment", "targetBind": "total", "constant": 0},
                             {
-                                "type": "accumulation",
-                                "targetRef": "total",
-                                "sourceRef": "sale",
-                                "insideRef": "salesLoop",
-                                "form": "augmented",
+                                "type": "assignment",
+                                "targetBind": "total",
+                                "constant": 0,
+                                "beforeRef": "salesLoop",
+                                "outsideRef": "salesLoop",
                             },
                             {
                                 "type": "call",
                                 "name": "input",
                                 "targetRef": "sale",
-                                "insideRef": "salesLoop",
+                                "parentRef": "salesLoop",
+                                "afterRef": "sum_step",
                             },
                         ],
-                        "anyOf": [],
+                        "anyOf": [
+                            {
+                                "allOf": [
+                                    {
+                                        "type": "accumulation",
+                                        "targetRef": "total",
+                                        "sourceRef": "sale",
+                                        "operator": "+=",
+                                        "form": "augmented",
+                                        "bindOccurrence": "sum_step",
+                                        "parentRef": "salesLoop",
+                                    }
+                                ]
+                            },
+                            {
+                                "allOf": [
+                                    {
+                                        "type": "accumulation",
+                                        "targetRef": "total",
+                                        "sourceRef": "sale",
+                                        "operator": "+",
+                                        "form": "self_add",
+                                        "bindOccurrence": "sum_step",
+                                        "parentRef": "salesLoop",
+                                    }
+                                ]
+                            },
+                        ],
                     },
                     "hint": "Atualize o total e leia novamente no laco.",
                 },
@@ -186,7 +225,14 @@ class SalesRubricAssistant(FakeGenerator):
                     "label": "Mostrar total",
                     "kind": "output",
                     "rubric": {
-                        "allOf": [{"type": "output_text", "value": "Total arrecadado:"}],
+                        "allOf": [
+                            {
+                                "type": "output_text",
+                                "value": "Total arrecadado:",
+                                "afterRef": "salesLoop",
+                                "outsideRef": "salesLoop",
+                            }
+                        ],
                         "anyOf": [],
                     },
                     "hint": "Mostre o total ao terminar.",
@@ -417,23 +463,61 @@ def test_regenerate_rubrics_persists_the_complete_sales_flow_contract(tmp_path):
         "variableRef": "sale",
         "ownerRef": "salesLoop",
     }
-    assert updated["blocks"][2]["rubric"]["allOf"][1:] == [
+    assert updated["blocks"][0]["rubric"]["allOf"][0]["bindOccurrence"] == "first_read"
+    assert updated["blocks"][1]["rubric"]["allOf"][0]["afterRef"] == "first_read"
+    assert updated["blocks"][2]["rubric"]["allOf"] == [
         {
-            "type": "accumulation",
-            "targetRef": "total",
-            "sourceRef": "sale",
-            "insideRef": "salesLoop",
-            "form": "augmented",
+            "type": "assignment",
+            "targetBind": "total",
+            "constant": 0,
+            "beforeRef": "salesLoop",
+            "outsideRef": "salesLoop",
         },
         {
             "type": "call",
             "name": "input",
             "targetRef": "sale",
-            "insideRef": "salesLoop",
+            "parentRef": "salesLoop",
+            "afterRef": "sum_step",
+        },
+    ]
+    assert updated["blocks"][2]["rubric"]["anyOf"] == [
+        {
+            "allOf": [
+                {
+                    "type": "accumulation",
+                    "targetRef": "total",
+                    "sourceRef": "sale",
+                    "operator": "+=",
+                    "form": "augmented",
+                    "bindOccurrence": "sum_step",
+                    "parentRef": "salesLoop",
+                }
+            ]
+        },
+        {
+            "allOf": [
+                {
+                    "type": "accumulation",
+                    "targetRef": "total",
+                    "sourceRef": "sale",
+                    "operator": "+",
+                    "form": "self_add",
+                    "bindOccurrence": "sum_step",
+                    "parentRef": "salesLoop",
+                }
+            ]
         },
     ]
     assert updated["blocks"][3]["rubric"] == {
-        "allOf": [{"type": "output_text", "value": "Total arrecadado:"}],
+        "allOf": [
+            {
+                "type": "output_text",
+                "value": "Total arrecadado:",
+                "afterRef": "salesLoop",
+                "outsideRef": "salesLoop",
+            }
+        ],
         "anyOf": [],
     }
     assert updated["generationPayload"] == {**before["generationPayload"], "blocks": updated["blocks"]}
