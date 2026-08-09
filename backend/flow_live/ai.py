@@ -22,6 +22,7 @@ Cada requisito precisa usar exatamente um destes formatos:
 - operator: {"type":"operator","name":"+=","insideRef":"sales_loop"}. name só pode ser ==, !=, <, <=, >, >=, +, -, *, /, %, +=, -=, *=, /= ou %=.
 - output_text: {"type":"output_text","value":"Total","afterRef":"sales_loop","outsideRef":"sales_loop"}
 bindOccurrence e bindNode nomeiam a ocorrência de uma instrução. beforeRef e afterRef preservam a ordem lexical; insideRef exige descendência, parentRef exige o pai estrutural direto e outsideRef exige que a ocorrência esteja fora da estrutura referenciada.
+Toda referência Ref deve apontar para um Bind declarado em um bloco anterior, ou em um requisito anterior do mesmo grupo allOf. Nunca use referências futuras ou inventadas.
 While, For e If nunca são equivalentes. == e != nunca são equivalentes. Os nomes das variáveis podem mudar, mas as relações de destino, origem, proprietário, ocorrência, ordem e escopo precisam permanecer consistentes por meio de Bind e Ref.
 Para comparações entre uma variável e uma constante, name deve ser o operador normalizado do ponto de vista da variável: 0 < x usa name >, enquanto x < 0 usa name <.
 Exemplo completo de rubrica para o ciclo de vendas:

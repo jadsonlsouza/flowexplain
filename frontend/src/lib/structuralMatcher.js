@@ -58,6 +58,11 @@ const referenceFields = new Set([
   'sourceRef',
 ]);
 
+const bindingFields = new Set([
+  'bindNode', 'bindOccurrence', 'variableBind', 'targetBind', 'sourceBind',
+]);
+const structuralReferenceFields = new Set([...referenceFields].filter((field) => !bindingFields.has(field)));
+
 const occurrenceReferenceFields = [
   'ownerRef', 'insideRef', 'parentRef', 'outsideRef', 'beforeRef', 'afterRef',
 ];
@@ -188,6 +193,56 @@ export function matchStructuralBlocks(blocks = [], facts = [], options = {}) {
 
 export function isCompleteStructuralRubric(rubric) {
   return validateRubric(rubric) === '';
+}
+
+export function hasCompleteStructuralBlocks(blocks) {
+  if (!Array.isArray(blocks) || blocks.length === 0) {
+    return false;
+  }
+
+  let availableBindings = new Set();
+  for (const block of blocks) {
+    if (!isCompleteStructuralRubric(block?.rubric)) {
+      return false;
+    }
+    const afterRequired = validateRequirementGroup(block.rubric.allOf, availableBindings);
+    if (!afterRequired) {
+      return false;
+    }
+    if (block.rubric.anyOf.length === 0) {
+      availableBindings = afterRequired;
+      continue;
+    }
+    const alternatives = block.rubric.anyOf.map((alternative) => (
+      validateRequirementGroup(alternative.allOf, afterRequired)
+    ));
+    if (alternatives.some((bindings) => bindings === null)) {
+      return false;
+    }
+    availableBindings = intersectBindingSets(alternatives);
+  }
+  return true;
+}
+
+function validateRequirementGroup(requirements, availableBindings) {
+  const bindings = new Set(availableBindings);
+  for (const requirement of requirements) {
+    for (const field of bindingFields) {
+      if (hasOwn(requirement, field)) {
+        bindings.add(requirement[field]);
+      }
+    }
+    for (const field of structuralReferenceFields) {
+      if (hasOwn(requirement, field) && !bindings.has(requirement[field])) {
+        return null;
+      }
+    }
+  }
+  return bindings;
+}
+
+function intersectBindingSets(sets) {
+  return new Set([...sets[0]].filter((value) => sets.every((set) => set.has(value))));
 }
 
 function matchRubric(rubric, factIndex, state, diagnostics, limits) {

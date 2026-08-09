@@ -56,6 +56,8 @@ REFERENCE_FIELDS = OCCURRENCE_FIELDS | {
     "sourceBind",
     "sourceRef",
 }
+BINDING_FIELDS = {"bindNode", "bindOccurrence", "variableBind", "targetBind", "sourceBind"}
+STRUCTURAL_REFERENCE_FIELDS = REFERENCE_FIELDS - BINDING_FIELDS
 AST_NODE_NAMES = {"If", "While", "For", "FunctionDef", "Return", "Assign", "AnnAssign", "AugAssign", "Expr"}
 COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
 ARITHMETIC_OPERATORS = {"+", "-", "*", "/", "%"}
@@ -184,6 +186,8 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
             }
         )
 
+    validate_block_reference_order(normalized_blocks)
+
     raw_examples = data.get("examples", [])
     if not isinstance(raw_examples, list):
         raise GeneratedPayloadError("examples must be a list.")
@@ -282,6 +286,36 @@ def normalize_rubric(rubric):
     if not all_of and not any_of:
         raise GeneratedPayloadError("rubric must contain structural requirements.")
     return {"allOf": all_of, "anyOf": any_of}
+
+
+def validate_block_reference_order(blocks):
+    available_bindings = set()
+    for block in blocks:
+        available_bindings = validate_requirement_group(
+            block["rubric"]["allOf"], available_bindings
+        )
+        alternatives = block["rubric"]["anyOf"]
+        if not alternatives:
+            continue
+        branch_bindings = [
+            validate_requirement_group(alternative["allOf"], available_bindings)
+            for alternative in alternatives
+        ]
+        available_bindings = set.intersection(*branch_bindings)
+
+
+def validate_requirement_group(requirements, available_bindings):
+    bindings = set(available_bindings)
+    for requirement in requirements:
+        for field in BINDING_FIELDS:
+            if field in requirement:
+                bindings.add(requirement[field])
+        for field in STRUCTURAL_REFERENCE_FIELDS:
+            if field in requirement and requirement[field] not in bindings:
+                raise GeneratedPayloadError(
+                    f"reference {requirement[field]} must be declared before use."
+                )
+    return bindings
 
 
 def require_list(value, label):

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchStructuralBlocks } from '../lib/structuralMatcher.js';
+import { hasCompleteStructuralBlocks, matchStructuralBlocks } from '../lib/structuralMatcher.js';
 
 const block = (id, mermaidNodeId, rubric) => ({ id, mermaidNodeId, rubric });
 
@@ -599,6 +599,17 @@ describe('matchStructuralBlocks', () => {
 
     expect(result.matchedBlockIds).toEqual([]);
     expect(result.failures.decision).toBe('incomplete comparison requirement');
+  });
+
+  it('marks structural blocks incomplete when a reference is declared later', () => {
+    expect(hasCompleteStructuralBlocks([
+      block('read', 'B', {
+        allOf: [{ type: 'call', name: 'input', afterRef: 'salesLoop' }], anyOf: [],
+      }),
+      block('loop', 'C', {
+        allOf: [{ type: 'ast_node', node: 'While', bindNode: 'salesLoop' }], anyOf: [],
+      }),
+    ])).toBe(false);
   });
 
   it('indexes selective candidates and keeps search/frontier work bounded', () => {

@@ -174,31 +174,24 @@ class SalesRubricAssistant(FakeGenerator):
                     "rubric": {
                         "allOf": [
                             {
-                                "type": "assignment",
+                                "type": "accumulation",
                                 "targetBind": "total",
-                                "constant": 0,
-                                "beforeRef": "salesLoop",
-                                "outsideRef": "salesLoop",
-                            },
-                            {
-                                "type": "call",
-                                "name": "input",
-                                "targetRef": "sale",
+                                "sourceRef": "sale",
+                                "operator": "+=",
+                                "form": "augmented",
+                                "bindOccurrence": "sum_step",
                                 "parentRef": "salesLoop",
-                                "afterRef": "sum_step",
                             },
                         ],
                         "anyOf": [
                             {
                                 "allOf": [
                                     {
-                                        "type": "accumulation",
-                                        "targetRef": "total",
-                                        "sourceRef": "sale",
-                                        "operator": "+=",
-                                        "form": "augmented",
-                                        "bindOccurrence": "sum_step",
+                                        "type": "call",
+                                        "name": "input",
+                                        "targetRef": "sale",
                                         "parentRef": "salesLoop",
+                                        "afterRef": "sum_step",
                                     }
                                 ]
                             },
@@ -213,6 +206,14 @@ class SalesRubricAssistant(FakeGenerator):
                                         "bindOccurrence": "sum_step",
                                         "parentRef": "salesLoop",
                                     }
+                                    ,
+                                    {
+                                        "type": "call",
+                                        "name": "input",
+                                        "targetRef": "sale",
+                                        "parentRef": "salesLoop",
+                                        "afterRef": "sum_step",
+                                    },
                                 ]
                             },
                         ],
@@ -467,31 +468,24 @@ def test_regenerate_rubrics_persists_the_complete_sales_flow_contract(tmp_path):
     assert updated["blocks"][1]["rubric"]["allOf"][0]["afterRef"] == "first_read"
     assert updated["blocks"][2]["rubric"]["allOf"] == [
         {
-            "type": "assignment",
+            "type": "accumulation",
             "targetBind": "total",
-            "constant": 0,
-            "beforeRef": "salesLoop",
-            "outsideRef": "salesLoop",
-        },
-        {
-            "type": "call",
-            "name": "input",
-            "targetRef": "sale",
+            "sourceRef": "sale",
+            "operator": "+=",
+            "form": "augmented",
+            "bindOccurrence": "sum_step",
             "parentRef": "salesLoop",
-            "afterRef": "sum_step",
         },
     ]
     assert updated["blocks"][2]["rubric"]["anyOf"] == [
         {
             "allOf": [
                 {
-                    "type": "accumulation",
-                    "targetRef": "total",
-                    "sourceRef": "sale",
-                    "operator": "+=",
-                    "form": "augmented",
-                    "bindOccurrence": "sum_step",
+                    "type": "call",
+                    "name": "input",
+                    "targetRef": "sale",
                     "parentRef": "salesLoop",
+                    "afterRef": "sum_step",
                 }
             ]
         },
@@ -505,7 +499,14 @@ def test_regenerate_rubrics_persists_the_complete_sales_flow_contract(tmp_path):
                     "form": "self_add",
                     "bindOccurrence": "sum_step",
                     "parentRef": "salesLoop",
-                }
+                },
+                {
+                    "type": "call",
+                    "name": "input",
+                    "targetRef": "sale",
+                    "parentRef": "salesLoop",
+                    "afterRef": "sum_step",
+                },
             ]
         },
     ]

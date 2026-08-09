@@ -226,6 +226,30 @@ def test_normalize_rejects_unbound_comparison_requirement():
         normalize_generated_payload(payload, "Prompt", "while n != 0: pass")
 
 
+def test_normalize_rejects_rubric_reference_declared_later_or_never_declared():
+    payload = valid_payload()
+    payload["blocks"].append(
+        {
+            "id": "loop",
+            "mermaidNodeId": "C",
+            "label": "Repetir",
+            "kind": "loop",
+            "rubric": {
+                "allOf": [{"type": "ast_node", "node": "While", "bindNode": "sales_loop"}],
+                "anyOf": [],
+            },
+            "hint": "Repita a leitura.",
+        }
+    )
+    payload["blocks"][0]["rubric"] = {
+        "allOf": [{"type": "call", "name": "input", "afterRef": "sales_loop"}],
+        "anyOf": [],
+    }
+
+    with pytest.raises(GeneratedPayloadError, match="reference sales_loop must be declared before use"):
+        normalize_generated_payload(payload, "Prompt", "while n != 0: pass")
+
+
 @pytest.mark.parametrize(
     ("rubric", "error"),
     [
@@ -317,6 +341,12 @@ def test_normalize_accepts_the_enumerated_occurrence_order_and_scope_contract():
     payload["blocks"][0]["rubric"] = {
         "allOf": [
             {
+                "type": "call",
+                "name": "input",
+                "targetBind": "sale",
+                "bindOccurrence": "first_read",
+            },
+            {
                 "type": "ast_node",
                 "node": "While",
                 "bindNode": "sales_loop",
@@ -338,6 +368,15 @@ def test_normalize_accepts_the_enumerated_occurrence_order_and_scope_contract():
                 "outsideRef": "sales_loop",
             },
             {
+                "type": "accumulation",
+                "targetRef": "total",
+                "sourceRef": "sale",
+                "operator": "+=",
+                "form": "augmented",
+                "bindOccurrence": "sum_step",
+                "parentRef": "sales_loop",
+            },
+            {
                 "type": "call",
                 "name": "input",
                 "targetRef": "sale",
@@ -349,26 +388,16 @@ def test_normalize_accepts_the_enumerated_occurrence_order_and_scope_contract():
             {
                 "allOf": [
                     {
-                        "type": "accumulation",
-                        "targetRef": "total",
-                        "sourceRef": "sale",
-                        "operator": "+=",
-                        "form": "augmented",
-                        "bindOccurrence": "sum_step",
-                        "parentRef": "sales_loop",
+                        "type": "output_text",
+                        "value": "Total",
                     }
                 ]
             },
             {
                 "allOf": [
                     {
-                        "type": "accumulation",
-                        "targetRef": "total",
-                        "sourceRef": "sale",
-                        "operator": "+",
-                        "form": "self_add",
-                        "bindOccurrence": "sum_step",
-                        "parentRef": "sales_loop",
+                        "type": "output_text",
+                        "value": "Soma",
                     }
                 ]
             },

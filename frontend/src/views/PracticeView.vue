@@ -5,7 +5,7 @@ import PythonEditor from '../components/PythonEditor.vue';
 import StudentFlowPanel from '../components/StudentFlowPanel.vue';
 import { extractAstFacts } from '../lib/astFacts.js';
 import { evaluateBlocks } from '../lib/liveValidator.js';
-import { isCompleteStructuralRubric } from '../lib/structuralMatcher.js';
+import { hasCompleteStructuralBlocks } from '../lib/structuralMatcher.js';
 import { createWorkerClient } from '../lib/pyodideWorkerClient.js';
 
 const props = defineProps({
@@ -45,7 +45,7 @@ const liveParseDebounceMs = 180;
 const totalBlocks = computed(() => exercise.value?.blocks?.length || 0);
 const completedCount = computed(() => validation.value.completedBlockIds.length);
 const needsRubricUpgrade = computed(() =>
-  exercise.value?.blocks?.some((block) => !isCompleteStructuralRubric(block.rubric)),
+  !hasCompleteStructuralBlocks(exercise.value?.blocks),
 );
 
 function keepProgressWithError(message) {

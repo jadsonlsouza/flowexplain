@@ -71,6 +71,7 @@ def test_generation_prompt_keeps_flow_explain_mermaid_rules():
     assert "nomes das variáveis podem mudar" in system_prompt
     assert "ownerRef" in system_prompt
     assert "Toda comparison deve incluir constant, variableBind ou variableRef e ownerRef" in system_prompt
+    assert "Toda referência Ref deve apontar para um Bind declarado em um bloco anterior" in system_prompt
     assert "insideRef" in system_prompt
     assert (
         '{"allOf":[{"type":"ast_node","node":"While","bindNode":"sales_loop"},'
