@@ -43,6 +43,7 @@ def clean(value):
 
 MAX_BLOCK_EXPLANATION_CODE_LENGTH = 12000
 BLOCK_EXPLANATION_STATES = {"pending", "partial", "completed"}
+MAX_RUBRIC_REPAIR_ATTEMPTS = 3
 
 
 def require_fields(payload, fields):
@@ -227,17 +228,23 @@ def create_app(test_config=None):
 
         try:
             generated = assistant.regenerate_rubrics(exercise)
-            try:
-                blocks = normalize_regenerated_blocks(exercise, generated)
-            except GeneratedPayloadError as error:
-                if not is_reference_order_error(error):
-                    raise
-                repaired = assistant.repair_rubrics(
-                    exercise,
-                    generated.get("blocks", []) if isinstance(generated, dict) else [],
-                    str(error),
-                )
-                blocks = normalize_regenerated_blocks(exercise, repaired)
+            for repair_attempt in range(MAX_RUBRIC_REPAIR_ATTEMPTS + 1):
+                try:
+                    blocks = normalize_regenerated_blocks(exercise, generated)
+                    break
+                except GeneratedPayloadError as error:
+                    if (
+                        not is_reference_order_error(error)
+                        or repair_attempt == MAX_RUBRIC_REPAIR_ATTEMPTS
+                    ):
+                        raise
+                    generated = assistant.repair_rubrics(
+                        exercise,
+                        generated.get("blocks", []) if isinstance(generated, dict) else [],
+                        str(error),
+                    )
+            else:  # pragma: no cover - loop always breaks or raises.
+                raise GeneratedPayloadError("Could not repair generated rubrics.")
             updated = store.replace_blocks(exercise_id, blocks)
         except MissingAIConfiguration as exc:
             return jsonify({"error": str(exc)}), 503

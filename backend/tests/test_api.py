@@ -144,6 +144,30 @@ class RepairingRubricAssistant(FakeAssistant):
         return repaired
 
 
+class RetryingRubricAssistant(RepairingRubricAssistant):
+    def __init__(self):
+        super().__init__()
+        self.repair_calls = []
+
+    def repair_rubrics(self, exercise, invalid_blocks, validation_error):
+        self.repair_calls.append(validation_error)
+        if len(self.repair_calls) == 1:
+            block = FakeAssistant.regenerate_rubrics(self, exercise)["blocks"][0]
+            invalid_rubric = {
+                "allOf": [
+                    {
+                        "type": "call",
+                        "name": "input",
+                        "targetBind": "number",
+                        "parentRef": "sales_loop",
+                    }
+                ],
+                "anyOf": [],
+            }
+            return {"blocks": [{**block, "rubric": invalid_rubric}]}
+        return FakeAssistant.regenerate_rubrics(self, exercise)
+
+
 class RenamedRubricBlockAssistant(FakeAssistant):
     def regenerate_rubrics(self, exercise):
         block = super().regenerate_rubrics(exercise)["blocks"][0]
@@ -491,6 +515,29 @@ def test_regenerate_rubrics_repairs_a_reference_declared_after_use(tmp_path):
     assert response.get_json()["exercise"]["blocks"][0]["hint"] == "Leia o número."
     assert assistant.repair_error == "reference total_initialization must be declared before use."
     assert assistant.repair_blocks[0]["id"] == "read"
+
+
+def test_regenerate_rubrics_retries_a_second_invalid_reference_repair(tmp_path):
+    assistant = RetryingRubricAssistant()
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": assistant,
+        }
+    )
+    retry_client = app.test_client()
+    exercise_id = create_approved_exercise(retry_client)
+
+    response = retry_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
+
+    assert response.status_code == 200
+    assert len(assistant.repair_calls) == 2
+    assert assistant.repair_calls == [
+        "reference total_initialization must be declared before use.",
+        "reference sales_loop must be declared before use.",
+    ]
 
 
 def test_regenerate_rubrics_persists_the_complete_sales_flow_contract(tmp_path):
