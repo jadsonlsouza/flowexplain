@@ -55,6 +55,16 @@ export class ApiClient {
     });
   }
 
+  async requestBlockExplanation(exerciseId, blockId, payload) {
+    return this.request(
+      `/api/exercises/${encodeURIComponent(exerciseId)}/blocks/${encodeURIComponent(blockId)}/explanation`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
   async requestFinalReview(exerciseId, payload) {
     return this.request(`/api/exercises/${encodeURIComponent(exerciseId)}/final-review`, {
       method: 'POST',

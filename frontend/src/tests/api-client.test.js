@@ -64,4 +64,26 @@ describe('ApiClient', () => {
       expect.objectContaining({ method: 'POST' }),
     );
   });
+
+  it('requests a contextual explanation for the selected block', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ explanation: 'Revise a leitura da entrada.' }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    const response = await client.requestBlockExplanation('e 1', 'read/input', {
+      studentCode: 'nota = input()',
+      blockState: 'partial',
+    });
+
+    expect(response).toEqual({ explanation: 'Revise a leitura da entrada.' });
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:4000/api/exercises/e%201/blocks/read%2Finput/explanation',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ studentCode: 'nota = input()', blockState: 'partial' }),
+      }),
+    );
+  });
 });
