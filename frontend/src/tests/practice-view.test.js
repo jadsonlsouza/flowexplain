@@ -927,6 +927,87 @@ describe('PracticeView', () => {
     expect(partialNodeIds(wrapper)).toEqual(['C']);
   });
 
+  it('requests and renders a short explanation for the selected reference block', async () => {
+    const api = {
+      getExercise: vi.fn(async () => preciseSalesExercise),
+      requestBlockExplanation: vi.fn(async () => ({
+        explanation: 'Você já criou uma condição; revise como ela controla o fluxo.',
+      })),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({
+        syntaxOk: true,
+        tree: astModule([
+          astInputAssignment('valor', 1),
+          astControl('If', astComparison('valor', 'NotEq', 0, 2), [astPrint('valor', 3)], 2),
+        ]),
+      })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'sales-1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    const code = 'valor = int(input())\nif valor != 0:\n    print(valor)';
+    await wrapper.get('textarea[aria-label="Código Python do aluno"]').setValue(code);
+    await flushLiveAnalysis();
+    await wrapper.findComponent(MermaidChart).vm.$emit('node-click', { nodeId: 'C', label: 'Loop' });
+
+    expect(api.requestBlockExplanation).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="explain-block-button"]').trigger('click');
+    await flushPromises();
+
+    expect(api.requestBlockExplanation).toHaveBeenCalledWith('sales-1', 'loop-sales', {
+      studentCode: code,
+      blockState: 'partial',
+    });
+    expect(wrapper.get('[data-testid="block-explanation"]').text()).toContain(
+      'Você já criou uma condição',
+    );
+  });
+
+  it('keeps block explanation retryable after an error and hides the action for terminal nodes', async () => {
+    const deferred = createDeferred();
+    const api = {
+      getExercise: vi.fn(async () => exercise),
+      requestBlockExplanation: vi.fn(() => deferred.promise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({ syntaxOk: true, tree: astModule() })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    await wrapper.findComponent(MermaidChart).vm.$emit('node-click', { nodeId: 'A', label: 'Início' });
+    expect(wrapper.find('[data-testid="explain-block-button"]').exists()).toBe(false);
+
+    await wrapper.findComponent(MermaidChart).vm.$emit('node-click', { nodeId: 'B', label: 'Ler número' });
+    const request = wrapper.get('[data-testid="explain-block-button"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="explain-block-button"]').text()).toContain('Explicando...');
+
+    deferred.reject(new Error('Serviço indisponível'));
+    await request;
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="block-explanation-error"]').text()).toContain(
+      'Não foi possível explicar este bloco',
+    );
+    expect(wrapper.get('[data-testid="explain-block-button"]').exists()).toBe(true);
+  });
+
   it('advances the exact while block for a bound while x != 0 condition', async () => {
     const api = {
       getExercise: vi.fn(async () => preciseSalesExercise),

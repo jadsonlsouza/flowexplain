@@ -318,6 +318,27 @@ pre,
   gap: 14px;
 }
 
+.block-explanation-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #dbe4ee;
+}
+
+.block-explanation-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.block-explanation-panel__text {
+  margin: 0;
+  color: #334155;
+  line-height: 1.5;
+}
+
 .output-box,
 .feedback-box {
   min-height: 120px;

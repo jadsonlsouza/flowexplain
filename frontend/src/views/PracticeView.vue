@@ -34,6 +34,10 @@ const hintLoading = ref(false);
 const reviewLoading = ref(false);
 const rubricUpgradeLoading = ref(false);
 const rubricUpgradeError = ref('');
+const blockExplanation = ref('');
+const blockExplanationError = ref('');
+const blockExplanationLoading = ref(false);
+const explainedBlockId = ref('');
 const running = ref(false);
 const activeNode = ref(null);
 const validation = ref({
@@ -54,6 +58,23 @@ const completedCount = computed(() => validation.value.completedBlockIds.length)
 const needsRubricUpgrade = computed(() =>
   !hasCompleteStructuralBlocks(exercise.value?.blocks),
 );
+const selectedBlock = computed(() => (
+  exercise.value?.blocks?.find((block) => (
+    String(block.mermaidNodeId) === String(activeNode.value?.nodeId || '')
+  )) || null
+));
+const selectedBlockState = computed(() => {
+  if (!selectedBlock.value) {
+    return 'pending';
+  }
+  if (validation.value.completedBlockIds.includes(selectedBlock.value.id)) {
+    return 'completed';
+  }
+  if (validation.value.partialBlockIds.includes(selectedBlock.value.id)) {
+    return 'partial';
+  }
+  return 'pending';
+});
 
 function keepProgressWithError(message) {
   validation.value = {
@@ -187,6 +208,46 @@ async function requestHint() {
   }
 }
 
+function selectReferenceNode(node) {
+  const nextNodeId = String(node?.nodeId || '');
+  const previousNodeId = String(activeNode.value?.nodeId || '');
+
+  activeNode.value = node;
+  blockExplanationError.value = '';
+  if (nextNodeId !== previousNodeId) {
+    blockExplanation.value = '';
+    explainedBlockId.value = '';
+  }
+}
+
+async function requestBlockExplanation() {
+  if (!exercise.value || !selectedBlock.value || blockExplanationLoading.value) {
+    return;
+  }
+
+  blockExplanationError.value = '';
+  blockExplanationLoading.value = true;
+
+  try {
+    const response = await props.api.requestBlockExplanation(
+      exercise.value.id,
+      selectedBlock.value.id,
+      {
+        studentCode: studentCode.value,
+        blockState: selectedBlockState.value,
+      },
+    );
+    blockExplanation.value = response.explanation;
+    explainedBlockId.value = selectedBlock.value.id;
+  } catch (_err) {
+    blockExplanation.value = '';
+    explainedBlockId.value = '';
+    blockExplanationError.value = 'Não foi possível explicar este bloco. Tente novamente.';
+  } finally {
+    blockExplanationLoading.value = false;
+  }
+}
+
 async function requestFinalReview() {
   if (!exercise.value) {
     return;
@@ -254,9 +315,37 @@ onBeforeUnmount(() => {
           :completed-node-ids="validation.completedNodeIds"
           :partial-node-ids="validation.partialNodeIds"
           :active-node-id="activeNode?.nodeId || ''"
-          @node-click="activeNode = $event"
+          @node-click="selectReferenceNode"
         />
       </div>
+      <section v-if="selectedBlock" class="block-explanation-panel" aria-live="polite">
+        <div class="block-explanation-panel__header">
+          <strong>{{ selectedBlock.label }}</strong>
+          <button
+            data-testid="explain-block-button"
+            class="button secondary"
+            type="button"
+            :disabled="blockExplanationLoading"
+            @click="requestBlockExplanation"
+          >
+            {{ blockExplanationLoading ? 'Explicando...' : 'Explicar bloco' }}
+          </button>
+        </div>
+        <p
+          v-if="explainedBlockId === selectedBlock.id && blockExplanation"
+          data-testid="block-explanation"
+          class="block-explanation-panel__text"
+        >
+          {{ blockExplanation }}
+        </p>
+        <p
+          v-if="blockExplanationError"
+          data-testid="block-explanation-error"
+          class="status status-error"
+        >
+          {{ blockExplanationError }}
+        </p>
+      </section>
       <p v-if="validation.error" class="status status-error">{{ validation.error }}</p>
     </aside>
 
