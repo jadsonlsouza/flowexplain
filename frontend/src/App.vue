@@ -10,11 +10,15 @@ const api = new ApiClient();
 const currentView = ref('catalog');
 const currentDraft = ref(null);
 const selectedExerciseId = ref(null);
+const practiceAnswerMode = ref('code');
+const practiceAnswerModes = ref([]);
 
 function showCatalog() {
   currentView.value = 'catalog';
   currentDraft.value = null;
   selectedExerciseId.value = null;
+  practiceAnswerMode.value = 'code';
+  practiceAnswerModes.value = [];
 }
 
 function showCreate() {
@@ -28,7 +32,16 @@ function reviewDraft(draft) {
 
 function openExercise(exerciseId) {
   selectedExerciseId.value = exerciseId;
+  practiceAnswerMode.value = 'code';
+  practiceAnswerModes.value = [];
   currentView.value = 'practice';
+}
+
+function setPracticeAnswerModes(modes) {
+  practiceAnswerModes.value = Array.isArray(modes) ? modes : [];
+  if (!practiceAnswerModes.value.some(({ value }) => value === practiceAnswerMode.value)) {
+    practiceAnswerMode.value = practiceAnswerModes.value[0]?.value || 'code';
+  }
 }
 </script>
 
@@ -43,6 +56,17 @@ function openExercise(exerciseId) {
         <button class="nav-button" type="button" data-testid="nav-catalog" @click="showCatalog">
           Catálogo
         </button>
+        <select
+          v-if="currentView === 'practice' && practiceAnswerModes.length > 1"
+          v-model="practiceAnswerMode"
+          data-testid="app-answer-mode-select"
+          class="topnav-select"
+          aria-label="Modo de resposta"
+        >
+          <option v-for="mode in practiceAnswerModes" :key="mode.value" :value="mode.value">
+            {{ mode.label }}
+          </option>
+        </select>
         <button class="nav-button" type="button" data-testid="nav-create" @click="showCreate">
           Criar exercício
         </button>
@@ -65,6 +89,13 @@ function openExercise(exerciseId) {
       :draft="currentDraft"
       @approved="showCatalog"
     />
-    <PracticeView v-else :api="api" :exercise-id="selectedExerciseId" />
+    <PracticeView
+      v-else
+      :api="api"
+      :exercise-id="selectedExerciseId"
+      :answer-mode="practiceAnswerMode"
+      @answer-modes="setPracticeAnswerModes"
+      @update:answer-mode="practiceAnswerMode = $event"
+    />
   </main>
 </template>

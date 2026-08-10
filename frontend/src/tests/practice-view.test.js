@@ -147,6 +147,44 @@ describe('App teacher workflow', () => {
     expect(wrapper.text()).toContain('Prática aberta: ex-1');
   });
 
+  it('shows the answer mode select in the navigation only while practicing', async () => {
+    const wrapper = mount(App, {
+      global: {
+        stubs: {
+          PracticeView: {
+            props: ['exerciseId', 'answerMode'],
+            emits: ['answer-modes'],
+            template: `
+              <section>
+                <button data-testid="emit-answer-modes" @click="$emit('answer-modes', [
+                  { value: 'code', label: 'Código Python' },
+                  { value: 'natural', label: 'Linguagem natural' },
+                ])">Carregar modos</button>
+                <span data-testid="practice-mode">{{ answerMode }}</span>
+              </section>
+            `,
+          },
+        },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="app-answer-mode-select"]').exists()).toBe(false);
+
+    await wrapper.get('button.catalog-card').trigger('click');
+    await flushPromises();
+    await wrapper.get('button.exercise-card').trigger('click');
+    await wrapper.get('[data-testid="emit-answer-modes"]').trigger('click');
+
+    expect(wrapper.find('[data-testid="app-answer-mode-select"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="app-answer-mode-select"]').element.nextElementSibling?.textContent)
+      .toContain('Criar exercício');
+
+    await wrapper.get('[data-testid="app-answer-mode-select"]').setValue('natural');
+
+    expect(wrapper.get('[data-testid="practice-mode"]').text()).toBe('natural');
+  });
+
   it('creates, saves, and approves a draft before returning to the catalog', async () => {
     const wrapper = mount(App);
     await flushPromises();
@@ -844,7 +882,7 @@ describe('PracticeView', () => {
     expect(wrapper.text()).toContain('Comece lendo a entrada.');
   });
 
-  it('switches answer workspaces from one dropdown while preserving drafts', async () => {
+  it('preserves answer drafts while the parent switches workspaces', async () => {
     const api = {
       getExercise: vi.fn(async () => exercise),
       requestHint: vi.fn(),
@@ -861,19 +899,19 @@ describe('PracticeView', () => {
     });
     await flushPromises();
 
-    expect(wrapper.find('[data-testid="answer-mode-select"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="answer-mode-select"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="answer-mode-code"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="answer-mode-natural"]').exists()).toBe(false);
 
     const codeEditor = wrapper.get('textarea[aria-label="Código Python do aluno"]');
     await codeEditor.setValue('print(1)');
-    await wrapper.get('[data-testid="answer-mode-select"]').setValue('natural');
+    await wrapper.setProps({ answerMode: 'natural' });
     await wrapper.get('[data-testid="natural-language-answer"]').setValue('Primeiro leio o valor.');
-    await wrapper.get('[data-testid="answer-mode-select"]').setValue('code');
+    await wrapper.setProps({ answerMode: 'code' });
 
     expect(wrapper.get('textarea[aria-label="Código Python do aluno"]').element.value).toBe('print(1)');
 
-    await wrapper.get('[data-testid="answer-mode-select"]').setValue('natural');
+    await wrapper.setProps({ answerMode: 'natural' });
 
     expect(wrapper.get('[data-testid="natural-language-answer"]').element.value).toBe('Primeiro leio o valor.');
   });
@@ -890,13 +928,44 @@ describe('PracticeView', () => {
       terminate: vi.fn(),
     };
     const wrapper = mount(PracticeView, {
-      props: { api, exerciseId: 'e1', workerClient },
+      props: { api, exerciseId: 'e1', answerMode: 'natural', workerClient },
       global: { stubs: { MermaidChart: true } },
     });
     await flushPromises();
 
-    expect(wrapper.find('[data-testid="answer-mode-select"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="natural-language-answer"]').exists()).toBe(true);
+  });
+
+  it('shows the learner flow below the response in the full-width natural-language layout', async () => {
+    const api = {
+      getExercise: vi.fn(async () => exercise),
+      evaluateNaturalLanguage: vi.fn(async () => ({
+        score: 70,
+        isCorrect: false,
+        feedback: 'Você descreveu a leitura.',
+        studentMermaid: 'flowchart TD\nA(["Início"])\nB["Ler valor"]\nA --> B',
+      })),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({ syntaxOk: true, tree: astModule() })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', answerMode: 'natural', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    await wrapper.get('[data-testid="natural-language-answer"]').setValue('Leio o valor e depois decido.');
+    await wrapper.get('[data-testid="evaluate-natural-language"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.practice-natural-layout').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="natural-language-result"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="reference-flow"]').exists()).toBe(false);
   });
 
   it('integrates the student flow panel while preserving the reference flow', async () => {
