@@ -28,7 +28,7 @@
 
 **Interfaces:**
 - Consumes: exercise dict, stored block dict, `student_code: str`, `block_state: str`.
-- Produces: `build_block_explanation_messages(...) -> list[dict]` and `OpenAIAssistantService.create_block_explanation(...) -> str`.
+- Produces: `build_block_explanation_messages(...) -> list[dict]`, `BlockExplanationServiceError`, and `OpenAIAssistantService.create_block_explanation(...) -> str`.
 
 - [ ] **Step 1: Write the failing prompt-contract test**
 
@@ -72,6 +72,14 @@ def test_openai_service_requests_short_block_explanation():
     request = service.client.chat.completions.calls[0]
     assert request["temperature"] == 0.2
     assert request["max_tokens"] == 90
+
+def test_openai_service_wraps_provider_errors_for_block_explanations():
+    service = OpenAIAssistantService(api_key="test", model="gpt-4o", client=FailingClient())
+
+    with pytest.raises(BlockExplanationServiceError):
+        service.create_block_explanation(
+            exercise_fixture(), exercise_fixture()["blocks"][0], "", "pending"
+        )
 ```
 
 - [ ] **Step 2: Run the new AI tests to verify failure**
@@ -108,7 +116,7 @@ Para estado parcial, indique apenas a categoria a revisar, sem nomear a substitu
     ]
 ```
 
-Add `create_block_explanation` to `OpenAIAssistantService`; use Chat Completions with `temperature=0.2`, `max_tokens=90`, and return stripped content. Follow the existing `create_hint` configuration check exactly.
+Define `BlockExplanationServiceError(RuntimeError)` beside `MissingAIConfiguration`. Add `create_block_explanation` to `OpenAIAssistantService`; use Chat Completions with `temperature=0.2`, `max_tokens=90`, and return stripped content. Follow the existing `create_hint` configuration check exactly, but wrap only the provider `chat.completions.create(...)` exception as `BlockExplanationServiceError("A IA não pôde explicar este bloco agora.")`.
 
 - [ ] **Step 4: Run the focused tests to verify success**
 
@@ -131,7 +139,7 @@ git commit -m "feat: add contextual block explanation prompt"
 
 **Interfaces:**
 - Consumes: `POST /api/exercises/<exercise_id>/blocks/<block_id>/explanation` JSON `{ "studentCode": string, "blockState": "pending" | "partial" | "completed" }`.
-- Produces: `200 { "explanation": string }`, `400` for invalid payload or code size, `404` for unknown exercise/block, and `503` for unavailable AI.
+- Produces: `200 { "explanation": string }`, `400` for invalid payload or code size, `404` for unknown exercise/block, `503` for unavailable AI, and `502` for an unavailable AI provider.
 
 - [ ] **Step 1: Write failing endpoint tests and fake assistant method**
 
@@ -194,6 +202,26 @@ def test_block_explanation_endpoint_maps_missing_ai_to_503(tmp_path):
         json={"studentCode": "", "blockState": "pending"},
     )
     assert response.status_code == 503
+
+def test_block_explanation_endpoint_maps_provider_failure_to_502(tmp_path):
+    class FailedBlockExplanationAssistant(FakeAssistant):
+        def create_block_explanation(self, exercise, block, student_code, block_state):
+            raise BlockExplanationServiceError("A IA não pôde explicar este bloco agora.")
+
+    app = create_app({
+        "TESTING": True,
+        "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+        "GENERATOR": FakeGenerator(),
+        "ASSISTANT": FailedBlockExplanationAssistant(),
+    })
+    client = app.test_client()
+    exercise_id = create_approved_exercise(client)
+
+    response = client.post(
+        f"/api/exercises/{exercise_id}/blocks/read/explanation",
+        json={"studentCode": "", "blockState": "pending"},
+    )
+    assert response.status_code == 502
 ```
 
 - [ ] **Step 2: Run endpoint tests to verify failure**
@@ -235,6 +263,8 @@ def create_block_explanation(exercise_id, block_id):
         explanation = assistant.create_block_explanation(exercise, block, student_code, block_state)
     except MissingAIConfiguration as exc:
         return jsonify({"error": str(exc)}), 503
+    except BlockExplanationServiceError as exc:
+        return jsonify({"error": str(exc)}), 502
     return jsonify({"explanation": explanation})
 ```
 
