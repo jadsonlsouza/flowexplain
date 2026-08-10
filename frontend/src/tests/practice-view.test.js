@@ -936,6 +936,27 @@ describe('PracticeView', () => {
     expect(wrapper.find('[data-testid="natural-language-answer"]').exists()).toBe(true);
   });
 
+  it('falls back to the Python workspace for an unknown answer mode', async () => {
+    const api = {
+      getExercise: vi.fn(async () => exercise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({ syntaxOk: true, tree: astModule() })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', answerMode: 'python', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('textarea[aria-label="Código Python do aluno"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="natural-language-answer"]').exists()).toBe(false);
+  });
+
   it('shows the learner flow below the response in the full-width natural-language layout', async () => {
     const api = {
       getExercise: vi.fn(async () => exercise),

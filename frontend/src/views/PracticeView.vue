@@ -69,7 +69,9 @@ const liveParseDebounceMs = 180;
 
 const totalBlocks = computed(() => exercise.value?.blocks?.length || 0);
 const completedCount = computed(() => validation.value.completedBlockIds.length);
-const activeAnswerMode = computed(() => props.answerMode);
+const activeAnswerMode = computed(() => (
+  props.answerMode === 'natural' ? 'natural' : 'code'
+));
 const availableAnswerModes = computed(() => {
   const configuredModes = exercise.value?.answerModes;
   if (!Array.isArray(configuredModes)) {
