@@ -124,6 +124,7 @@ Retorne todos os blocos recebidos, na mesma ordem, preservando exatamente id, me
 Corrija as rubricas para que correspondam ao código gabarito e satisfaçam integralmente o contrato.
 O erro de validação recebido é obrigatório: remova ou substitua a referência inválida; nunca invente Bind ou Ref.
 Cada Bind usado por um Ref deve ser declarado em um bloco anterior, ou antes do Ref no mesmo allOf.
+Todo bloco deve conter rubric e hint; hint deve ser uma dica curta que não entregue a resposta.
 
 CONTRATO ESTRUTURAL
 {STRUCTURAL_RUBRIC_CONTRACT}

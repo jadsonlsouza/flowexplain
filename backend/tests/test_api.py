@@ -139,7 +139,9 @@ class RepairingRubricAssistant(FakeAssistant):
     def repair_rubrics(self, exercise, invalid_blocks, validation_error):
         self.repair_error = validation_error
         self.repair_blocks = invalid_blocks
-        return super().regenerate_rubrics(exercise)
+        repaired = super().regenerate_rubrics(exercise)
+        repaired["blocks"][0].pop("hint")
+        return repaired
 
 
 class RenamedRubricBlockAssistant(FakeAssistant):
@@ -486,6 +488,7 @@ def test_regenerate_rubrics_repairs_a_reference_declared_after_use(tmp_path):
         "allOf": [{"type": "call", "name": "input", "targetBind": "number"}],
         "anyOf": [],
     }
+    assert response.get_json()["exercise"]["blocks"][0]["hint"] == "Leia o número."
     assert assistant.repair_error == "reference total_initialization must be declared before use."
     assert assistant.repair_blocks[0]["id"] == "read"
 
