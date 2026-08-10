@@ -51,6 +51,9 @@ class FakeAssistant(FakeGenerator):
             ]
         }
 
+    def revise_rubrics(self, exercise, candidate_blocks, failures):
+        return self.regenerate_rubrics(exercise)
+
     def create_hint(self, exercise, student_code, pending_blocks):
         return f"Dica para {pending_blocks[0]['label']}: pense na entrada."
 
@@ -514,6 +517,24 @@ def test_regenerate_rubrics_updates_only_blocks(assistant_client):
         **before["generationPayload"],
         "blocks": updated["blocks"],
     }
+
+
+def test_rubric_candidate_does_not_replace_blocks_until_commit(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+    before = assistant_client.get(f"/api/exercises/{exercise_id}").get_json()["exercise"]
+
+    response = assistant_client.post(f"/api/exercises/{exercise_id}/rubrics/candidate")
+
+    assert response.status_code == 201
+    candidate = response.get_json()["candidate"]
+    assert candidate["blocks"][0]["rubric"]["allOf"][0]["targetBind"] == "number"
+    assert assistant_client.get(f"/api/exercises/{exercise_id}").get_json()["exercise"] == before
+
+    committed = assistant_client.post(
+        f"/api/exercises/{exercise_id}/rubrics/candidate/{candidate['token']}/commit"
+    )
+    assert committed.status_code == 200
+    assert committed.get_json()["exercise"]["blocks"][0]["rubric"]["allOf"][0]["targetBind"] == "number"
 
 
 def test_regenerate_rubrics_repairs_a_reference_declared_after_use(tmp_path):

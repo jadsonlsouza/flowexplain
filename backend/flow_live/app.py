@@ -274,6 +274,59 @@ def create_app(test_config=None):
             return jsonify({"error": "Exercise not found."}), 404
         return jsonify({"exercise": exercise})
 
+    @app.post("/api/exercises/<exercise_id>/rubrics/candidate")
+    def create_rubric_candidate(exercise_id):
+        exercise = store.get_exercise(exercise_id)
+        if exercise is None:
+            return jsonify({"error": "Exercise not found."}), 404
+        try:
+            blocks = normalize_regenerated_blocks(exercise, assistant.regenerate_rubrics(exercise))
+            candidate = store.create_rubric_candidate(exercise_id, blocks, attempt=1)
+        except MissingAIConfiguration as exc:
+            return jsonify({"error": str(exc)}), 503
+        except json.JSONDecodeError:
+            return jsonify({"error": "AI response was not valid JSON."}), 422
+        except GeneratedPayloadError as exc:
+            return jsonify({"error": str(exc)}), 422
+        return jsonify({"candidate": candidate}), 201
+
+    @app.post("/api/exercises/<exercise_id>/rubrics/candidate/<token>/revise")
+    def revise_rubric_candidate(exercise_id, token):
+        exercise = store.get_exercise(exercise_id)
+        candidate = store.get_rubric_candidate(exercise_id, token)
+        payload = request.get_json(silent=True) or {}
+        failures = payload.get("failures")
+        if exercise is None:
+            return jsonify({"error": "Exercise not found."}), 404
+        if candidate is None:
+            return jsonify({"error": "Rubric candidate not found or expired."}), 404
+        if candidate["attempt"] >= 3:
+            return jsonify({"error": "Rubric candidate attempt limit reached."}), 422
+        if not isinstance(failures, list) or any(
+            not isinstance(item, dict) or not all(clean(item.get(field)) for field in ("id", "label", "reason"))
+            for item in failures
+        ):
+            return jsonify({"error": "failures must contain id, label, and reason."}), 422
+        try:
+            blocks = normalize_regenerated_blocks(
+                exercise,
+                assistant.revise_rubrics(exercise, candidate["blocks"], failures),
+            )
+            next_candidate = store.create_rubric_candidate(exercise_id, blocks, candidate["attempt"] + 1)
+            store.consume_rubric_candidate(exercise_id, token)
+        except MissingAIConfiguration as exc:
+            return jsonify({"error": str(exc)}), 503
+        except (json.JSONDecodeError, GeneratedPayloadError) as exc:
+            return jsonify({"error": str(exc) or "AI response was not valid JSON."}), 422
+        return jsonify({"candidate": next_candidate}), 201
+
+    @app.post("/api/exercises/<exercise_id>/rubrics/candidate/<token>/commit")
+    def commit_rubric_candidate(exercise_id, token):
+        candidate = store.consume_rubric_candidate(exercise_id, token)
+        if candidate is None:
+            return jsonify({"error": "Rubric candidate not found or expired."}), 404
+        return jsonify({"exercise": store.replace_blocks(exercise_id, candidate["blocks"])})
+
     @app.post("/api/exercises/<exercise_id>/rubrics/regenerate")
     def regenerate_rubrics(exercise_id):
         exercise = store.get_exercise(exercise_id)

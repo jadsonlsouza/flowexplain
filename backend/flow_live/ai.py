@@ -151,6 +151,29 @@ CONTRATO ESTRUTURAL
     ]
 
 
+def build_rubric_revision_messages(exercise, candidate_blocks, failures):
+    system = f"""
+Você é um tutor de programação Python. Revise critérios estruturais que falharam ao validar o código gabarito.
+Responda exclusivamente com JSON válido contendo apenas blocks e preserve id, mermaidNodeId, label e kind.
+Campos temporais Ref só podem apontar para bindOccurrence ou bindNode declarados antes.
+Cada grupo anyOf deve ser uma alternativa completa, sem exigir formas diferentes da mesma soma simultaneamente.
+output_text.value deve ser um literal exato emitido por print no código gabarito.
+Cada bloco precisa incluir rubric e hint curtos.
+
+CONTRATO ESTRUTURAL
+{STRUCTURAL_RUBRIC_CONTRACT}
+""".strip()
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps({
+            "referenceCode": exercise.get("referenceCode", ""),
+            "mermaid": exercise.get("mermaid", ""),
+            "candidateBlocks": candidate_blocks,
+            "failedBlocks": failures,
+        }, ensure_ascii=False)},
+    ]
+
+
 def build_hint_messages(exercise, student_code, pending_blocks):
     return [
         {
@@ -340,6 +363,17 @@ class OpenAIAssistantService:
                 invalid_blocks,
                 validation_error,
             ),
+            temperature=0,
+        )
+        return json.loads(response.choices[0].message.content)
+
+    def revise_rubrics(self, exercise, candidate_blocks, failures):
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format={"type": "json_object"},
+            messages=build_rubric_revision_messages(exercise, candidate_blocks, failures),
             temperature=0,
         )
         return json.loads(response.choices[0].message.content)
