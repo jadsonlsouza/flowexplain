@@ -844,6 +844,61 @@ describe('PracticeView', () => {
     expect(wrapper.text()).toContain('Comece lendo a entrada.');
   });
 
+  it('switches answer workspaces from one dropdown while preserving drafts', async () => {
+    const api = {
+      getExercise: vi.fn(async () => exercise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({ syntaxOk: true, tree: astModule() })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="answer-mode-select"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="answer-mode-code"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="answer-mode-natural"]').exists()).toBe(false);
+
+    const codeEditor = wrapper.get('textarea[aria-label="Código Python do aluno"]');
+    await codeEditor.setValue('print(1)');
+    await wrapper.get('[data-testid="answer-mode-select"]').setValue('natural');
+    await wrapper.get('[data-testid="natural-language-answer"]').setValue('Primeiro leio o valor.');
+    await wrapper.get('[data-testid="answer-mode-select"]').setValue('code');
+
+    expect(wrapper.get('textarea[aria-label="Código Python do aluno"]').element.value).toBe('print(1)');
+
+    await wrapper.get('[data-testid="answer-mode-select"]').setValue('natural');
+
+    expect(wrapper.get('[data-testid="natural-language-answer"]').element.value).toBe('Primeiro leio o valor.');
+  });
+
+  it('hides the selector when an exercise permits only one answer mode', async () => {
+    const api = {
+      getExercise: vi.fn(async () => ({ ...exercise, answerModes: ['natural'] })),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({ syntaxOk: true, tree: astModule() })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="answer-mode-select"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="natural-language-answer"]').exists()).toBe(true);
+  });
+
   it('integrates the student flow panel while preserving the reference flow', async () => {
     const api = {
       getExercise: vi.fn(async () => exercise),

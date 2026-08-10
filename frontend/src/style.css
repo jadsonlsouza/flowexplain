@@ -312,6 +312,35 @@ pre,
   margin-bottom: 8px;
 }
 
+.answer-mode-select {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  width: fit-content;
+}
+
+.answer-mode-select span {
+  color: #475569;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.answer-mode-select select {
+  min-height: 38px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #172033;
+  font: inherit;
+  font-weight: 700;
+  padding: 0 34px 0 10px;
+}
+
+.answer-mode-select select:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.2);
+  outline-offset: 2px;
+}
+
 .execution-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(240px, 0.9fr);

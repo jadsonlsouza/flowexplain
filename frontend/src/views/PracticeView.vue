@@ -23,6 +23,11 @@ const props = defineProps({
   },
 });
 
+const ANSWER_MODES = [
+  { value: 'code', label: 'Código Python' },
+  { value: 'natural', label: 'Linguagem natural' },
+];
+
 const exercise = ref(null);
 const studentCode = ref('');
 const answerMode = ref('code');
@@ -60,6 +65,16 @@ const liveParseDebounceMs = 180;
 
 const totalBlocks = computed(() => exercise.value?.blocks?.length || 0);
 const completedCount = computed(() => validation.value.completedBlockIds.length);
+const availableAnswerModes = computed(() => {
+  const configuredModes = exercise.value?.answerModes;
+  if (!Array.isArray(configuredModes)) {
+    return ANSWER_MODES;
+  }
+
+  const configuredValues = new Set(configuredModes);
+  const allowedModes = ANSWER_MODES.filter(({ value }) => configuredValues.has(value));
+  return allowedModes.length ? allowedModes : ANSWER_MODES;
+});
 const needsRubricUpgrade = computed(() =>
   !hasCompleteStructuralBlocks(exercise.value?.blocks),
 );
@@ -148,6 +163,11 @@ async function analyzeStudentCodeImmediately(code) {
 
 watch(studentCode, scheduleStudentAnalysis);
 watch(naturalLanguageAnswer, () => { naturalLanguageEvaluation.value = null; naturalLanguageError.value = ''; });
+watch(availableAnswerModes, (modes) => {
+  if (!modes.some(({ value }) => value === answerMode.value)) {
+    answerMode.value = modes[0].value;
+  }
+}, { immediate: true });
 
 async function evaluateNaturalLanguage() {
   if (!exercise.value || !naturalLanguageAnswer.value.trim()) return;
@@ -387,10 +407,14 @@ onBeforeUnmount(() => {
         <p>{{ exercise.prompt }}</p>
       </article>
 
-      <div class="mode-switch" role="group" aria-label="Modo de resposta">
-        <button data-testid="answer-mode-code" class="button secondary" type="button" @click="answerMode = 'code'">Código Python</button>
-        <button data-testid="answer-mode-natural" class="button secondary" type="button" @click="answerMode = 'natural'">Explicar a lógica</button>
-      </div>
+      <label v-if="availableAnswerModes.length > 1" class="answer-mode-select">
+        <span>Modo de resposta</span>
+        <select v-model="answerMode" data-testid="answer-mode-select">
+          <option v-for="mode in availableAnswerModes" :key="mode.value" :value="mode.value">
+            {{ mode.label }}
+          </option>
+        </select>
+      </label>
 
       <template v-if="answerMode === 'code'">
         <PythonEditor v-model="studentCode" />
