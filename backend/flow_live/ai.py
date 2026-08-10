@@ -116,6 +116,40 @@ CONTRATO ESTRUTURAL
     ]
 
 
+def build_rubric_repair_messages(exercise, invalid_blocks, validation_error):
+    system = f"""
+Você é um tutor de programação Python. Corrija uma tentativa inválida de rubricas estruturais.
+Responda exclusivamente com JSON válido contendo apenas blocks.
+Retorne todos os blocos recebidos, na mesma ordem, preservando exatamente id, mermaidNodeId, label e kind.
+Corrija as rubricas para que correspondam ao código gabarito e satisfaçam integralmente o contrato.
+O erro de validação recebido é obrigatório: remova ou substitua a referência inválida; nunca invente Bind ou Ref.
+Cada Bind usado por um Ref deve ser declarado em um bloco anterior, ou antes do Ref no mesmo allOf.
+
+CONTRATO ESTRUTURAL
+{STRUCTURAL_RUBRIC_CONTRACT}
+""".strip()
+    blocks = [
+        {
+            "id": block.get("id"),
+            "mermaidNodeId": block.get("mermaidNodeId"),
+            "label": block.get("label"),
+            "kind": block.get("kind"),
+        }
+        for block in exercise.get("blocks", [])
+    ]
+    user = {
+        "referenceCode": exercise.get("referenceCode", ""),
+        "mermaid": exercise.get("mermaid", ""),
+        "blocks": blocks,
+        "invalidBlocks": invalid_blocks,
+        "validationError": validation_error,
+    }
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
+    ]
+
+
 def build_hint_messages(exercise, student_code, pending_blocks):
     return [
         {
@@ -291,6 +325,21 @@ class OpenAIAssistantService:
             response_format={"type": "json_object"},
             messages=build_rubric_upgrade_messages(exercise),
             temperature=0.2,
+        )
+        return json.loads(response.choices[0].message.content)
+
+    def repair_rubrics(self, exercise, invalid_blocks, validation_error):
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format={"type": "json_object"},
+            messages=build_rubric_repair_messages(
+                exercise,
+                invalid_blocks,
+                validation_error,
+            ),
+            temperature=0,
         )
         return json.loads(response.choices[0].message.content)
 

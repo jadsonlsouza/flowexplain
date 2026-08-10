@@ -49,6 +49,49 @@ def require_fields(payload, fields):
     return [field for field in fields if not clean(payload.get(field))]
 
 
+def normalize_regenerated_blocks(exercise, generated):
+    if not isinstance(generated, dict):
+        raise GeneratedPayloadError("Generated payload must be a JSON object.")
+
+    generated_blocks = generated.get("blocks")
+    identity_fields = ("id", "mermaidNodeId", "label", "kind")
+    if not isinstance(generated_blocks, list) or any(
+        not isinstance(block, dict) for block in generated_blocks
+    ):
+        raise GeneratedPayloadError("blocks must contain block objects.")
+    generated_identity = [
+        {field: block.get(field) for field in identity_fields}
+        for block in generated_blocks
+    ]
+    existing_identity = [
+        {field: block.get(field) for field in identity_fields}
+        for block in exercise["blocks"]
+    ]
+    if generated_identity != existing_identity:
+        raise GeneratedPayloadError("Generated blocks must preserve identity, label, kind, and order.")
+
+    normalized = normalize_generated_payload(
+        {
+            **exercise["generationPayload"],
+            "title": exercise["title"],
+            "subject": exercise["subject"]["name"],
+            "prompt": exercise["prompt"],
+            "referenceCode": exercise["referenceCode"],
+            "mermaid": exercise["mermaid"],
+            "blocks": generated_blocks,
+        },
+        fallback_prompt=exercise["prompt"],
+        fallback_code=exercise["referenceCode"],
+    )
+    return normalized["blocks"]
+
+
+def is_reference_order_error(error):
+    return str(error).startswith("reference ") and str(error).endswith(
+        " must be declared before use."
+    )
+
+
 def create_app(test_config=None):
     if load_dotenv is not None:
         load_dotenv()
@@ -175,38 +218,18 @@ def create_app(test_config=None):
 
         try:
             generated = assistant.regenerate_rubrics(exercise)
-            if not isinstance(generated, dict):
-                raise GeneratedPayloadError("Generated payload must be a JSON object.")
-            generated_blocks = generated.get("blocks")
-            identity_fields = ("id", "mermaidNodeId", "label", "kind")
-            if not isinstance(generated_blocks, list) or any(
-                not isinstance(block, dict) for block in generated_blocks
-            ):
-                raise GeneratedPayloadError("blocks must contain block objects.")
-            generated_identity = [
-                {field: block.get(field) for field in identity_fields}
-                for block in generated_blocks
-            ]
-            existing_identity = [
-                {field: block.get(field) for field in identity_fields}
-                for block in exercise["blocks"]
-            ]
-            if generated_identity != existing_identity:
-                raise GeneratedPayloadError("Generated blocks must preserve identity, label, kind, and order.")
-            normalized = normalize_generated_payload(
-                {
-                    **exercise["generationPayload"],
-                    "title": exercise["title"],
-                    "subject": exercise["subject"]["name"],
-                    "prompt": exercise["prompt"],
-                    "referenceCode": exercise["referenceCode"],
-                    "mermaid": exercise["mermaid"],
-                    "blocks": generated_blocks,
-                },
-                fallback_prompt=exercise["prompt"],
-                fallback_code=exercise["referenceCode"],
-            )
-            updated = store.replace_blocks(exercise_id, normalized["blocks"])
+            try:
+                blocks = normalize_regenerated_blocks(exercise, generated)
+            except GeneratedPayloadError as error:
+                if not is_reference_order_error(error):
+                    raise
+                repaired = assistant.repair_rubrics(
+                    exercise,
+                    generated.get("blocks", []) if isinstance(generated, dict) else [],
+                    str(error),
+                )
+                blocks = normalize_regenerated_blocks(exercise, repaired)
+            updated = store.replace_blocks(exercise_id, blocks)
         except MissingAIConfiguration as exc:
             return jsonify({"error": str(exc)}), 503
         except json.JSONDecodeError:

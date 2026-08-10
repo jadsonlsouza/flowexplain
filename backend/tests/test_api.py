@@ -116,6 +116,32 @@ class InvalidRubricAssistant(FakeAssistant):
         return {"blocks": [{**block, "rubric": self.rubric}]}
 
 
+class RepairingRubricAssistant(FakeAssistant):
+    def __init__(self):
+        self.repair_error = None
+        self.repair_blocks = None
+
+    def regenerate_rubrics(self, exercise):
+        block = super().regenerate_rubrics(exercise)["blocks"][0]
+        invalid_rubric = {
+            "allOf": [
+                {
+                    "type": "call",
+                    "name": "input",
+                    "targetBind": "number",
+                    "afterRef": "total_initialization",
+                }
+            ],
+            "anyOf": [],
+        }
+        return {"blocks": [{**block, "rubric": invalid_rubric}]}
+
+    def repair_rubrics(self, exercise, invalid_blocks, validation_error):
+        self.repair_error = validation_error
+        self.repair_blocks = invalid_blocks
+        return super().regenerate_rubrics(exercise)
+
+
 class RenamedRubricBlockAssistant(FakeAssistant):
     def regenerate_rubrics(self, exercise):
         block = super().regenerate_rubrics(exercise)["blocks"][0]
@@ -438,6 +464,30 @@ def test_regenerate_rubrics_updates_only_blocks(assistant_client):
         **before["generationPayload"],
         "blocks": updated["blocks"],
     }
+
+
+def test_regenerate_rubrics_repairs_a_reference_declared_after_use(tmp_path):
+    assistant = RepairingRubricAssistant()
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": assistant,
+        }
+    )
+    repair_client = app.test_client()
+    exercise_id = create_approved_exercise(repair_client)
+
+    response = repair_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
+
+    assert response.status_code == 200
+    assert response.get_json()["exercise"]["blocks"][0]["rubric"] == {
+        "allOf": [{"type": "call", "name": "input", "targetBind": "number"}],
+        "anyOf": [],
+    }
+    assert assistant.repair_error == "reference total_initialization must be declared before use."
+    assert assistant.repair_blocks[0]["id"] == "read"
 
 
 def test_regenerate_rubrics_persists_the_complete_sales_flow_contract(tmp_path):
