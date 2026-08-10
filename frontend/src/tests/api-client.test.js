@@ -65,6 +65,21 @@ describe('ApiClient', () => {
     );
   });
 
+  it('creates, revises, and commits rubric candidates', async () => {
+    const candidate = { token: 'token-1', blocks: [] };
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ candidate }) }));
+    const client = new ApiClient('http://localhost:4000');
+
+    await client.createRubricCandidate('e 1');
+    await client.reviseRubricCandidate('e 1', 'token-1', [{ id: 'loop', label: 'Loop', reason: 'missing' }]);
+
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      'http://localhost:4000/api/exercises/e%201/rubrics/candidate/token-1/revise',
+      expect.objectContaining({ body: JSON.stringify({ failures: [{ id: 'loop', label: 'Loop', reason: 'missing' }] }) }),
+    );
+  });
+
   it('requests a contextual explanation for the selected block', async () => {
     global.fetch = vi.fn(async () => ({
       ok: true,

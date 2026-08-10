@@ -352,6 +352,7 @@ describe('PracticeView', () => {
     id: 'sales-acceptance',
     title: 'Arrecadacao de vendas',
     prompt: 'Leia valores ate receber zero e mostre o total arrecadado.',
+    referenceCode: 'x = int(input())\ntotal = 0\nwhile x != 0:\n    total += x\n    x = int(input())\nprint("Total arrecadado:", total)',
     mermaid: 'flowchart TD\nB[Entrada]\nC[Loop]\nD[Acumular]\nE[Saida]',
     blocks: ['read', 'loop', 'accumulate', 'output'].map((id, index) => ({
       id,
@@ -627,7 +628,6 @@ describe('PracticeView', () => {
   ]);
 
   it('upgrades legacy rubrics once and reevaluates the current code', async () => {
-    const upgrade = createDeferred();
     const upgradedExercise = {
       ...exercise,
       blocks: [
@@ -642,7 +642,9 @@ describe('PracticeView', () => {
     };
     const api = {
       getExercise: vi.fn(async () => exercise),
-      regenerateRubrics: vi.fn(() => upgrade.promise),
+      createRubricCandidate: vi.fn(async () => ({ token: 'candidate-1', blocks: upgradedExercise.blocks })),
+      reviseRubricCandidate: vi.fn(),
+      commitRubricCandidate: vi.fn(async () => upgradedExercise),
       requestHint: vi.fn(),
       requestFinalReview: vi.fn(),
     };
@@ -664,20 +666,19 @@ describe('PracticeView', () => {
     await editor.setValue('number = int(input())');
     await flushLiveAnalysis();
 
-    expect(api.regenerateRubrics).not.toHaveBeenCalled();
+    expect(api.createRubricCandidate).not.toHaveBeenCalled();
     expect(wrapper.get('[data-testid="upgrade-rubrics-button"]').text()).toBe('Atualizar critérios');
 
     await wrapper.get('[data-testid="upgrade-rubrics-button"]').trigger('click');
 
-    expect(api.regenerateRubrics).toHaveBeenCalledWith('e1');
+    expect(api.createRubricCandidate).toHaveBeenCalledWith('e1');
     expect(wrapper.get('[data-testid="upgrade-rubrics-button"]').text()).toBe('Atualizando...');
     expect(wrapper.get('[data-testid="upgrade-rubrics-button"]').attributes('disabled')).toBeDefined();
 
-    upgrade.resolve(upgradedExercise);
     await flushPromises();
 
     expect(wrapper.find('[data-testid="upgrade-rubrics-button"]').exists()).toBe(false);
-    expect(workerClient.generateFlowTree).toHaveBeenCalledTimes(2);
+    expect(workerClient.generateFlowTree).toHaveBeenCalledTimes(3);
     expect(workerClient.generateFlowTree).toHaveBeenLastCalledWith('number = int(input())');
     expect(wrapper.text()).toContain('1 de 1 blocos');
   });
@@ -685,7 +686,7 @@ describe('PracticeView', () => {
   it('preserves legacy data and shows an actionable rubric-upgrade failure', async () => {
     const api = {
       getExercise: vi.fn(async () => legacySalesExercise),
-      regenerateRubrics: vi.fn(async () => {
+      createRubricCandidate: vi.fn(async () => {
         throw new Error('Servico de criterios indisponivel.');
       }),
       requestHint: vi.fn(),
@@ -711,13 +712,15 @@ describe('PracticeView', () => {
     expect(wrapper.get('[data-testid="upgrade-rubrics-error"]').text()).toContain('Tente novamente');
     expect(wrapper.get('[data-testid="upgrade-rubrics-button"]').text()).toBe('Atualizar critérios');
     expect(wrapper.findComponent(MermaidChart).props('code')).toBe(legacySalesExercise.mermaid);
-    expect(workerClient.generateFlowTree).not.toHaveBeenCalled();
+    expect(workerClient.generateFlowTree).toHaveBeenCalledWith(legacySalesExercise.referenceCode);
   });
 
   it('validates the complete sales flow exactly', async () => {
     const api = {
       getExercise: vi.fn(async () => legacySalesExercise),
-      regenerateRubrics: vi.fn(async () => upgradedSalesExercise),
+      createRubricCandidate: vi.fn(async () => ({ token: 'candidate-1', blocks: upgradedSalesExercise.blocks })),
+      reviseRubricCandidate: vi.fn(),
+      commitRubricCandidate: vi.fn(async () => upgradedSalesExercise),
       requestHint: vi.fn(),
       requestFinalReview: vi.fn(),
     };
@@ -741,7 +744,7 @@ describe('PracticeView', () => {
     expect(wrapper.findComponent(MermaidChart).props('code')).toBe(legacySalesExercise.mermaid);
     await wrapper.get('[data-testid="upgrade-rubrics-button"]').trigger('click');
     await flushPromises();
-    expect(api.regenerateRubrics).toHaveBeenCalledWith('sales-acceptance');
+    expect(api.createRubricCandidate).toHaveBeenCalledWith('sales-acceptance');
 
     const editor = wrapper.get('textarea[aria-label="Código Python do aluno"]');
     const cases = [

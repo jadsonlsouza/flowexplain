@@ -1,4 +1,5 @@
 import { matchStructuralBlocks } from './structuralMatcher.js';
+import { extractAstFacts } from './astFacts.js';
 
 export function evaluateBlocks(blocks = [], analysis = {}) {
   if (!analysis?.syntaxOk) {
@@ -30,4 +31,20 @@ export function evaluateBlocks(blocks = [], analysis = {}) {
       .map((block) => block.id),
     error: '',
   };
+}
+
+export function validateReferenceCandidate(blocks = [], parsedReference = {}) {
+  if (!parsedReference?.syntaxOk) {
+    return {
+      valid: false,
+      failures: [{ id: '', label: 'Gabarito', reason: parsedReference?.error || 'invalid reference syntax' }],
+    };
+  }
+  const facts = extractAstFacts(parsedReference.tree).facts;
+  const result = matchStructuralBlocks(blocks, facts);
+  const matched = new Set(result.matchedBlockIds);
+  const failures = blocks
+    .filter((block) => !matched.has(block.id))
+    .map((block) => ({ id: block.id, label: block.label, reason: result.failures[block.id] }));
+  return { valid: failures.length === 0, failures };
 }

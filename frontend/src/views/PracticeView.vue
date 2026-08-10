@@ -4,7 +4,7 @@ import MermaidChart from '../components/MermaidChart.vue';
 import PythonEditor from '../components/PythonEditor.vue';
 import StudentFlowPanel from '../components/StudentFlowPanel.vue';
 import { extractAstFacts } from '../lib/astFacts.js';
-import { evaluateBlocks } from '../lib/liveValidator.js';
+import { evaluateBlocks, validateReferenceCandidate } from '../lib/liveValidator.js';
 import { hasCompleteStructuralBlocks } from '../lib/structuralMatcher.js';
 import { createWorkerClient } from '../lib/pyodideWorkerClient.js';
 
@@ -152,8 +152,25 @@ async function upgradeRubrics() {
   rubricUpgradeLoading.value = true;
 
   try {
-    const upgradedExercise = await props.api.regenerateRubrics(exercise.value.id);
-    exercise.value = upgradedExercise;
+    const parsedReference = await worker.generateFlowTree(exercise.value.referenceCode);
+    let candidate = await props.api.createRubricCandidate(exercise.value.id);
+    let referenceValidation = validateReferenceCandidate(candidate.blocks, parsedReference);
+
+    for (let attempt = 1; !referenceValidation.valid && attempt < 3; attempt += 1) {
+      candidate = await props.api.reviseRubricCandidate(
+        exercise.value.id,
+        candidate.token,
+        referenceValidation.failures,
+      );
+      referenceValidation = validateReferenceCandidate(candidate.blocks, parsedReference);
+    }
+
+    if (!referenceValidation.valid) {
+      rubricUpgradeError.value = `Os critérios não passaram no gabarito: ${referenceValidation.failures.map((failure) => failure.label).filter(Boolean).join(', ')}.`;
+      return;
+    }
+
+    exercise.value = await props.api.commitRubricCandidate(exercise.value.id, candidate.token);
     validation.value = {
       completedBlockIds: [],
       completedNodeIds: [],

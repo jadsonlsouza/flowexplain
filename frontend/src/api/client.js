@@ -48,6 +48,29 @@ export class ApiClient {
     return data.exercise;
   }
 
+  async createRubricCandidate(exerciseId) {
+    const data = await this.request(`/api/exercises/${encodeURIComponent(exerciseId)}/rubrics/candidate`, {
+      method: 'POST',
+    });
+    return data.candidate;
+  }
+
+  async reviseRubricCandidate(exerciseId, token, failures) {
+    const data = await this.request(
+      `/api/exercises/${encodeURIComponent(exerciseId)}/rubrics/candidate/${encodeURIComponent(token)}/revise`,
+      { method: 'POST', body: JSON.stringify({ failures }) },
+    );
+    return data.candidate;
+  }
+
+  async commitRubricCandidate(exerciseId, token) {
+    const data = await this.request(
+      `/api/exercises/${encodeURIComponent(exerciseId)}/rubrics/candidate/${encodeURIComponent(token)}/commit`,
+      { method: 'POST' },
+    );
+    return data.exercise;
+  }
+
   async requestHint(exerciseId, payload) {
     return this.request(`/api/exercises/${encodeURIComponent(exerciseId)}/hint`, {
       method: 'POST',
