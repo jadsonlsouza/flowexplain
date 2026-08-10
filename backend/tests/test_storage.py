@@ -144,6 +144,20 @@ def test_replace_blocks_raises_for_missing_exercise(tmp_path):
         store.replace_blocks("missing", precise_blocks())
 
 
+def test_rubric_candidate_is_scoped_to_its_exercise_and_consumed_once(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = store.create_draft(sample_payload())
+    other_exercise_id = store.create_draft(sample_payload())
+
+    candidate = store.create_rubric_candidate(exercise_id, precise_blocks(), attempt=1)
+
+    assert candidate["exerciseId"] == exercise_id
+    assert candidate["blocks"] == precise_blocks()
+    assert store.get_rubric_candidate(other_exercise_id, candidate["token"]) is None
+    assert store.consume_rubric_candidate(exercise_id, candidate["token"])["token"] == candidate["token"]
+    assert store.get_rubric_candidate(exercise_id, candidate["token"]) is None
+
+
 def test_get_exercise_normalizes_saved_input_and_output_node_shapes(tmp_path):
     store = ExerciseStore(tmp_path / "db.sqlite")
     payload = sample_payload()

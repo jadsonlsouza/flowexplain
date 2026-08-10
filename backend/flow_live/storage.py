@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -48,6 +48,14 @@ create table if not exists test_examples (
     expected_stdout text not null,
     is_suggested integer not null default 1,
     sort_order integer not null
+);
+
+create table if not exists rubric_candidates (
+    token text primary key,
+    exercise_id text not null references exercises(id) on delete cascade,
+    blocks_json text not null,
+    attempt integer not null,
+    expires_at text not null
 );
 """
 
@@ -162,6 +170,53 @@ class ExerciseStore:
                 (json.dumps(generation_payload, ensure_ascii=False), exercise_id),
             )
         return self.get_exercise(exercise_id)
+
+    def create_rubric_candidate(self, exercise_id, blocks, attempt):
+        token = uuid4().hex
+        expires_at = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+        with self.connect() as conn:
+            conn.execute("delete from rubric_candidates where expires_at <= ?", (utc_now(),))
+            conn.execute(
+                """
+                insert into rubric_candidates (token, exercise_id, blocks_json, attempt, expires_at)
+                values (?, ?, ?, ?, ?)
+                """,
+                (token, exercise_id, json.dumps(blocks, ensure_ascii=False), attempt, expires_at),
+            )
+        return {
+            "token": token,
+            "exerciseId": exercise_id,
+            "blocks": blocks,
+            "attempt": attempt,
+        }
+
+    def get_rubric_candidate(self, exercise_id, token):
+        with self.connect() as conn:
+            conn.execute("delete from rubric_candidates where expires_at <= ?", (utc_now(),))
+            row = conn.execute(
+                """
+                select token, exercise_id, blocks_json, attempt
+                  from rubric_candidates
+                 where exercise_id = ? and token = ?
+                """,
+                (exercise_id, token),
+            ).fetchone()
+        return serialize_rubric_candidate(row) if row else None
+
+    def consume_rubric_candidate(self, exercise_id, token):
+        with self.connect() as conn:
+            conn.execute("delete from rubric_candidates where expires_at <= ?", (utc_now(),))
+            row = conn.execute(
+                """
+                select token, exercise_id, blocks_json, attempt
+                  from rubric_candidates
+                 where exercise_id = ? and token = ?
+                """,
+                (exercise_id, token),
+            ).fetchone()
+            if row:
+                conn.execute("delete from rubric_candidates where token = ?", (token,))
+        return serialize_rubric_candidate(row) if row else None
 
     def list_subjects(self):
         with self.connect() as conn:
@@ -310,6 +365,15 @@ def serialize_exercise(row, blocks, examples):
             }
             for example in examples
         ],
+    }
+
+
+def serialize_rubric_candidate(row):
+    return {
+        "token": row["token"],
+        "exerciseId": row["exercise_id"],
+        "blocks": json.loads(row["blocks_json"]),
+        "attempt": row["attempt"],
     }
 
 
