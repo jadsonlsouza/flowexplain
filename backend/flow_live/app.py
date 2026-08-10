@@ -44,6 +44,13 @@ def clean(value):
 MAX_BLOCK_EXPLANATION_CODE_LENGTH = 12000
 BLOCK_EXPLANATION_STATES = {"pending", "partial", "completed"}
 MAX_RUBRIC_REPAIR_ATTEMPTS = 3
+OPTIONAL_REFERENCE_FIELDS = {
+    "insideRef",
+    "parentRef",
+    "outsideRef",
+    "beforeRef",
+    "afterRef",
+}
 
 
 def require_fields(payload, fields):
@@ -100,6 +107,53 @@ def is_reference_order_error(error):
     return str(error).startswith("reference ") and str(error).endswith(
         " must be declared before use."
     )
+
+
+def drop_impossible_optional_references(generated, error):
+    reference = str(error).removeprefix("reference ").removesuffix(
+        " must be declared before use."
+    )
+    if not isinstance(generated, dict) or not reference:
+        return generated
+
+    def clean_requirement(requirement):
+        if not isinstance(requirement, dict):
+            return requirement
+        return {
+            field: value
+            for field, value in requirement.items()
+            if field not in OPTIONAL_REFERENCE_FIELDS or value != reference
+        }
+
+    def clean_rubric(rubric):
+        if not isinstance(rubric, dict):
+            return rubric
+        return {
+            **rubric,
+            "allOf": [clean_requirement(item) for item in rubric.get("allOf", [])],
+            "anyOf": [
+                {
+                    **group,
+                    "allOf": [clean_requirement(item) for item in group.get("allOf", [])],
+                }
+                if isinstance(group, dict)
+                else group
+                for group in rubric.get("anyOf", [])
+            ],
+        }
+
+    blocks = generated.get("blocks")
+    if not isinstance(blocks, list):
+        return generated
+    return {
+        **generated,
+        "blocks": [
+            {**block, "rubric": clean_rubric(block.get("rubric"))}
+            if isinstance(block, dict)
+            else block
+            for block in blocks
+        ],
+    }
 
 
 def create_app(test_config=None):
@@ -233,11 +287,14 @@ def create_app(test_config=None):
                     blocks = normalize_regenerated_blocks(exercise, generated)
                     break
                 except GeneratedPayloadError as error:
-                    if (
-                        not is_reference_order_error(error)
-                        or repair_attempt == MAX_RUBRIC_REPAIR_ATTEMPTS
-                    ):
+                    if not is_reference_order_error(error):
                         raise
+                    if repair_attempt == MAX_RUBRIC_REPAIR_ATTEMPTS:
+                        fallback = drop_impossible_optional_references(generated, error)
+                        if fallback == generated:
+                            raise
+                        blocks = normalize_regenerated_blocks(exercise, fallback)
+                        break
                     generated = assistant.repair_rubrics(
                         exercise,
                         generated.get("blocks", []) if isinstance(generated, dict) else [],

@@ -168,6 +168,30 @@ class RetryingRubricAssistant(RepairingRubricAssistant):
         return FakeAssistant.regenerate_rubrics(self, exercise)
 
 
+class PersistentInvalidRelationAssistant(FakeAssistant):
+    def __init__(self):
+        self.repair_calls = 0
+
+    def regenerate_rubrics(self, exercise):
+        block = super().regenerate_rubrics(exercise)["blocks"][0]
+        rubric = {
+            "allOf": [
+                {
+                    "type": "call",
+                    "name": "input",
+                    "targetBind": "number",
+                    "parentRef": "sales_loop",
+                }
+            ],
+            "anyOf": [],
+        }
+        return {"blocks": [{**block, "rubric": rubric}]}
+
+    def repair_rubrics(self, exercise, invalid_blocks, validation_error):
+        self.repair_calls += 1
+        return self.regenerate_rubrics(exercise)
+
+
 class RenamedRubricBlockAssistant(FakeAssistant):
     def regenerate_rubrics(self, exercise):
         block = super().regenerate_rubrics(exercise)["blocks"][0]
@@ -538,6 +562,29 @@ def test_regenerate_rubrics_retries_a_second_invalid_reference_repair(tmp_path):
         "reference total_initialization must be declared before use.",
         "reference sales_loop must be declared before use.",
     ]
+
+
+def test_regenerate_rubrics_drops_an_impossible_optional_relation_after_repairs(tmp_path):
+    assistant = PersistentInvalidRelationAssistant()
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": assistant,
+        }
+    )
+    fallback_client = app.test_client()
+    exercise_id = create_approved_exercise(fallback_client)
+
+    response = fallback_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
+
+    assert response.status_code == 200
+    assert assistant.repair_calls == 3
+    assert response.get_json()["exercise"]["blocks"][0]["rubric"] == {
+        "allOf": [{"type": "call", "name": "input", "targetBind": "number"}],
+        "anyOf": [],
+    }
 
 
 def test_regenerate_rubrics_persists_the_complete_sales_flow_contract(tmp_path):
