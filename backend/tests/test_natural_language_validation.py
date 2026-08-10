@@ -34,3 +34,18 @@ def test_rejects_unknown_reference_node(exercise):
     data["comparison"]["coveredReferenceNodeIds"] = ["unknown"]
     with pytest.raises(NaturalLanguageEvaluationError, match="reference node"):
         normalize_natural_language_evaluation(data, exercise)
+
+
+def test_accepts_model_response_without_unused_metadata(exercise):
+    data = payload(74)
+    data.pop("nodes")
+    data.pop("comparison")
+
+    evaluation = normalize_natural_language_evaluation(data, exercise)
+
+    assert evaluation["nodes"] == []
+    assert evaluation["comparison"] == {
+        "coveredReferenceNodeIds": [],
+        "missingReferenceNodeIds": [],
+        "summary": "Avaliação sem mapeamento detalhado de blocos.",
+    }

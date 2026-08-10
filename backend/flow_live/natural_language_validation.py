@@ -17,10 +17,18 @@ def normalize_natural_language_evaluation(data, exercise):
         raise NaturalLanguageEvaluationError("feedback is required.")
     if not mermaid.startswith("flowchart TD"):
         raise NaturalLanguageEvaluationError("studentMermaid must start with flowchart TD.")
-    nodes = data.get("nodes")
+    nodes = data.get("nodes", [])
     comparison = data.get("comparison")
-    if not isinstance(nodes, list) or not isinstance(comparison, dict):
-        raise NaturalLanguageEvaluationError("nodes and comparison are required.")
+    if not isinstance(nodes, list):
+        raise NaturalLanguageEvaluationError("nodes must be a list.")
+    if comparison is None:
+        comparison = {
+            "coveredReferenceNodeIds": [],
+            "missingReferenceNodeIds": [],
+            "summary": "Avaliação sem mapeamento detalhado de blocos.",
+        }
+    if not isinstance(comparison, dict):
+        raise NaturalLanguageEvaluationError("comparison must be an object.")
     known = extract_mermaid_node_ids(exercise.get("mermaid", "")) - extract_mermaid_terminal_node_ids(exercise.get("mermaid", ""))
     normalized_comparison = {}
     for field in ("coveredReferenceNodeIds", "missingReferenceNodeIds"):

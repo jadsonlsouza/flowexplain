@@ -7,6 +7,7 @@ from flow_live.ai import (
     MissingAIConfiguration,
     OpenAIAssistantService,
     build_exercise_generation_messages,
+    build_natural_language_evaluation_messages,
     build_rubric_upgrade_messages,
     build_student_flow_messages,
 )
@@ -174,6 +175,22 @@ def test_student_flow_prompt_uses_reference_flow_but_not_reference_code():
     assert "português do Brasil" in messages[0]["content"]
     assert "evidence deve ser sempre uma lista" in messages[0]["content"]
     assert '[{"type":"call","name":"input"}]' in messages[0]["content"]
+
+
+def test_natural_language_prompt_declares_the_complete_json_contract():
+    messages = build_natural_language_evaluation_messages(
+        exercise_fixture(), "Primeiro leio a nota e depois tomo uma decisão."
+    )
+
+    system_prompt = messages[0]["content"]
+    user_payload = json.loads(messages[1]["content"])
+
+    assert '"nodes": []' in system_prompt
+    assert '"comparison"' in system_prompt
+    assert "coveredReferenceNodeIds" in system_prompt
+    assert "missingReferenceNodeIds" in system_prompt
+    assert "Nunca revele o Mermaid de referência" in system_prompt
+    assert user_payload["answer"] == "Primeiro leio a nota e depois tomo uma decisão."
 
 
 def test_block_explanation_prompt_uses_selected_block_and_prohibits_solution_details():

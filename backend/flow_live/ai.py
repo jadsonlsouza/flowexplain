@@ -314,7 +314,32 @@ Use o campo id de blocks, sem alterar ou inventar valores, para referenceNodeId,
 
 
 def build_natural_language_evaluation_messages(exercise, answer):
-    system = """Você é um tutor de programação. Avalie uma explicação de lógica pela sequência de ideias, não pelas mesmas palavras, sintaxe Python ou nomes de variáveis. Responda exclusivamente JSON com score inteiro 0-100, feedback curto em português, studentMermaid, nodes e comparison. Gere studentMermaid iniciando com flowchart TD e não use código nos rótulos. Nunca revele o Mermaid de referência no feedback."""
+    system = """
+Você é um tutor de programação. Avalie uma explicação de lógica pela sequência de ideias,
+não pelas mesmas palavras, sintaxe Python ou nomes de variáveis.
+
+Responda exclusivamente com um objeto JSON válido, sem Markdown, sem texto antes ou depois.
+Use exatamente esta estrutura, preenchendo todos os campos:
+{
+  "score": 0,
+  "feedback": "feedback curto em português",
+  "studentMermaid": "flowchart TD\\nS([\\"Início\\"])",
+  "nodes": [],
+  "comparison": {
+    "coveredReferenceNodeIds": [],
+    "missingReferenceNodeIds": [],
+    "summary": "resumo curto da comparação"
+  }
+}
+
+score deve ser um inteiro de 0 a 100. feedback deve ter no máximo duas frases curtas,
+focar nos principais acertos ou lacunas lógicas e não entregar a solução. studentMermaid deve
+sempre começar com flowchart TD, usar rótulos em português e não incluir código Python nos
+rótulos. nodes deve ser sempre uma lista, mesmo quando vazia. comparison deve ser sempre um
+objeto; coveredReferenceNodeIds e missingReferenceNodeIds devem ser listas com IDs presentes
+em blocks, e summary deve ser uma frase curta. Avalie a lógica descrita, inclusive ordem,
+repetições e decisões relevantes. Nunca revele o Mermaid de referência no feedback.
+""".strip()
     return [{"role": "system", "content": system}, {"role": "user", "content": json.dumps({"prompt": exercise["prompt"], "referenceMermaid": exercise["mermaid"], "blocks": [{"id": block["mermaidNodeId"], "label": block["label"]} for block in exercise["blocks"]], "answer": answer}, ensure_ascii=False)}]
 
 
@@ -438,5 +463,12 @@ class OpenAIAssistantService:
         return json.loads(response.choices[0].message.content)
 
     def evaluate_natural_language(self, exercise, answer):
-        response = self.client.chat.completions.create(model=self.model, response_format={"type": "json_object"}, messages=build_natural_language_evaluation_messages(exercise, answer), temperature=0.2)
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format={"type": "json_object"},
+            messages=build_natural_language_evaluation_messages(exercise, answer),
+            temperature=0.2,
+        )
         return json.loads(response.choices[0].message.content)
