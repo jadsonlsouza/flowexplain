@@ -9,6 +9,7 @@ try:
     from .ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
     from .storage import ExerciseStore
     from .student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
+    from .natural_language_validation import NaturalLanguageEvaluationError, normalize_natural_language_evaluation
     from .validation import (
         GeneratedPayloadError,
         extract_mermaid_node_ids,
@@ -19,6 +20,7 @@ except ImportError:  # pragma: no cover - supports `python backend/flow_live/app
     from flow_live.ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
     from flow_live.storage import ExerciseStore
     from flow_live.student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
+    from flow_live.natural_language_validation import NaturalLanguageEvaluationError, normalize_natural_language_evaluation
     from flow_live.validation import (
         GeneratedPayloadError,
         extract_mermaid_node_ids,
@@ -378,6 +380,24 @@ def create_app(test_config=None):
             return jsonify({"error": str(exc)}), 422
 
         return jsonify({"exercise": updated})
+
+    @app.post("/api/exercises/<exercise_id>/natural-language-evaluations")
+    def evaluate_natural_language(exercise_id):
+        exercise = store.get_exercise(exercise_id)
+        if exercise is None:
+            return jsonify({"error": "Exercise not found."}), 404
+        answer = clean((request.get_json(silent=True) or {}).get("answer"))
+        if not answer:
+            return jsonify({"error": "answer is required."}), 400
+        try:
+            evaluation = normalize_natural_language_evaluation(
+                assistant.evaluate_natural_language(exercise, answer), exercise
+            )
+        except MissingAIConfiguration as exc:
+            return jsonify({"error": str(exc)}), 503
+        except (json.JSONDecodeError, NaturalLanguageEvaluationError) as exc:
+            return jsonify({"error": str(exc)}), 422
+        return jsonify({"evaluation": evaluation})
 
     @app.post("/api/exercises/<exercise_id>/student-flow")
     def generate_student_flow(exercise_id):

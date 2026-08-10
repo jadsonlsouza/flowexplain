@@ -25,6 +25,11 @@ const props = defineProps({
 
 const exercise = ref(null);
 const studentCode = ref('');
+const answerMode = ref('code');
+const naturalLanguageAnswer = ref('');
+const naturalLanguageEvaluation = ref(null);
+const naturalLanguageLoading = ref(false);
+const naturalLanguageError = ref('');
 const stdin = ref('');
 const runResult = ref(null);
 const outputText = ref('');
@@ -142,6 +147,16 @@ async function analyzeStudentCodeImmediately(code) {
 }
 
 watch(studentCode, scheduleStudentAnalysis);
+watch(naturalLanguageAnswer, () => { naturalLanguageEvaluation.value = null; naturalLanguageError.value = ''; });
+
+async function evaluateNaturalLanguage() {
+  if (!exercise.value || !naturalLanguageAnswer.value.trim()) return;
+  naturalLanguageLoading.value = true;
+  naturalLanguageError.value = '';
+  try { naturalLanguageEvaluation.value = await props.api.evaluateNaturalLanguage(exercise.value.id, naturalLanguageAnswer.value); }
+  catch (error) { naturalLanguageError.value = error.message || 'Não foi possível avaliar a lógica.'; }
+  finally { naturalLanguageLoading.value = false; }
+}
 
 async function upgradeRubrics() {
   if (!exercise.value) {
@@ -325,7 +340,7 @@ onBeforeUnmount(() => {
         {{ rubricUpgradeError }}
       </p>
 
-      <div data-testid="reference-flow">
+      <div v-if="answerMode === 'code' || naturalLanguageEvaluation?.isCorrect" data-testid="reference-flow">
         <MermaidChart
           v-if="exercise"
           :code="exercise.mermaid"
@@ -372,7 +387,13 @@ onBeforeUnmount(() => {
         <p>{{ exercise.prompt }}</p>
       </article>
 
-      <PythonEditor v-model="studentCode" />
+      <div class="mode-switch" role="group" aria-label="Modo de resposta">
+        <button data-testid="answer-mode-code" class="button secondary" type="button" @click="answerMode = 'code'">Código Python</button>
+        <button data-testid="answer-mode-natural" class="button secondary" type="button" @click="answerMode = 'natural'">Explicar a lógica</button>
+      </div>
+
+      <template v-if="answerMode === 'code'">
+        <PythonEditor v-model="studentCode" />
 
       <StudentFlowPanel
         v-if="exercise"
@@ -420,7 +441,14 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <p v-if="hint" class="feedback-box">{{ hint }}</p>
-      <p v-if="finalReview" class="feedback-box">{{ finalReview }}</p>
+        <p v-if="finalReview" class="feedback-box">{{ finalReview }}</p>
+      </template>
+      <template v-else>
+        <label class="field"><span>Explique sua lógica</span><textarea data-testid="natural-language-answer" v-model="naturalLanguageAnswer" rows="10" placeholder="Descreva os passos, decisões e repetições..." /></label>
+        <button data-testid="evaluate-natural-language" class="button primary" type="button" :disabled="naturalLanguageLoading || !naturalLanguageAnswer.trim()" @click="evaluateNaturalLanguage">{{ naturalLanguageLoading ? 'Avaliando...' : 'Avaliar lógica' }}</button>
+        <p v-if="naturalLanguageError" class="status status-error">{{ naturalLanguageError }}</p>
+        <section v-if="naturalLanguageEvaluation" class="feedback-box"><strong>{{ naturalLanguageEvaluation.score }}% {{ naturalLanguageEvaluation.isCorrect ? 'Correta' : '' }}</strong><p>{{ naturalLanguageEvaluation.feedback }}</p><MermaidChart :code="naturalLanguageEvaluation.studentMermaid" /></section>
+      </template>
     </section>
   </section>
 </template>

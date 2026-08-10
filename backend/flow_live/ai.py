@@ -313,6 +313,11 @@ Use o campo id de blocks, sem alterar ou inventar valores, para referenceNodeId,
     ]
 
 
+def build_natural_language_evaluation_messages(exercise, answer):
+    system = """Você é um tutor de programação. Avalie uma explicação de lógica pela sequência de ideias, não pelas mesmas palavras, sintaxe Python ou nomes de variáveis. Responda exclusivamente JSON com score inteiro 0-100, feedback curto em português, studentMermaid, nodes e comparison. Gere studentMermaid iniciando com flowchart TD e não use código nos rótulos. Nunca revele o Mermaid de referência no feedback."""
+    return [{"role": "system", "content": system}, {"role": "user", "content": json.dumps({"prompt": exercise["prompt"], "referenceMermaid": exercise["mermaid"], "blocks": [{"id": block["mermaidNodeId"], "label": block["label"]} for block in exercise["blocks"]], "answer": answer}, ensure_ascii=False)}]
+
+
 class OpenAIAssistantService:
     def __init__(self, api_key=None, model=None, client=None):
         self.api_key = api_key if api_key is not None else os.getenv("OPENAI_API_KEY")
@@ -430,4 +435,8 @@ class OpenAIAssistantService:
             messages=build_student_flow_messages(exercise, student_code),
             temperature=0.2,
         )
+        return json.loads(response.choices[0].message.content)
+
+    def evaluate_natural_language(self, exercise, answer):
+        response = self.client.chat.completions.create(model=self.model, response_format={"type": "json_object"}, messages=build_natural_language_evaluation_messages(exercise, answer), temperature=0.2)
         return json.loads(response.choices[0].message.content)

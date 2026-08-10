@@ -103,6 +103,13 @@ export class ApiClient {
     return data.flow;
   }
 
+  async evaluateNaturalLanguage(exerciseId, answer) {
+    const data = await this.request(`/api/exercises/${encodeURIComponent(exerciseId)}/natural-language-evaluations`, {
+      method: 'POST', body: JSON.stringify({ answer }),
+    });
+    return data.evaluation;
+  }
+
   async request(path, options = {}) {
     const response = await fetch(`${this.baseUrl}${path}`, {
       ...options,
