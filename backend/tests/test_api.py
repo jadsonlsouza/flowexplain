@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from flow_live.ai import MissingAIConfiguration
+from flow_live.ai import BlockExplanationServiceError, MissingAIConfiguration
 from flow_live.app import create_app
 
 
@@ -53,6 +53,9 @@ class FakeAssistant(FakeGenerator):
 
     def create_hint(self, exercise, student_code, pending_blocks):
         return f"Dica para {pending_blocks[0]['label']}: pense na entrada."
+
+    def create_block_explanation(self, exercise, block, student_code, block_state):
+        return f"{block['label']} está em {block_state}."
 
     def create_final_review(self, exercise, student_code, run_result):
         return "Sua solução está no caminho certo, mas confira a saída esperada."
@@ -742,6 +745,88 @@ def test_hint_endpoint_returns_short_hint(assistant_client):
 
     assert response.status_code == 200
     assert "Dica para Ler número" in response.get_json()["hint"]
+
+
+def test_block_explanation_endpoint_returns_selected_context(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+
+    response = assistant_client.post(
+        f"/api/exercises/{exercise_id}/blocks/read/explanation",
+        json={"studentCode": "n = input()", "blockState": "partial"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["explanation"] == "Ler número está em partial."
+
+
+def test_block_explanation_endpoint_rejects_unknown_block(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+
+    response = assistant_client.post(
+        f"/api/exercises/{exercise_id}/blocks/missing/explanation",
+        json={"studentCode": "", "blockState": "pending"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_block_explanation_endpoint_rejects_invalid_state_and_oversized_code(assistant_client):
+    exercise_id = create_approved_exercise(assistant_client)
+    invalid_state = assistant_client.post(
+        f"/api/exercises/{exercise_id}/blocks/read/explanation",
+        json={"studentCode": "", "blockState": "unknown"},
+    )
+    oversized = assistant_client.post(
+        f"/api/exercises/{exercise_id}/blocks/read/explanation",
+        json={"studentCode": "x" * 12001, "blockState": "pending"},
+    )
+
+    assert invalid_state.status_code == 400
+    assert oversized.status_code == 400
+
+
+def test_block_explanation_endpoint_maps_missing_ai_to_503(tmp_path):
+    class MissingAIBlockExplanationAssistant(FakeAssistant):
+        def create_block_explanation(self, exercise, block, student_code, block_state):
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+
+    app = create_app({
+        "TESTING": True,
+        "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+        "GENERATOR": FakeGenerator(),
+        "ASSISTANT": MissingAIBlockExplanationAssistant(),
+    })
+    client = app.test_client()
+    exercise_id = create_approved_exercise(client)
+
+    response = client.post(
+        f"/api/exercises/{exercise_id}/blocks/read/explanation",
+        json={"studentCode": "", "blockState": "pending"},
+    )
+
+    assert response.status_code == 503
+
+
+def test_block_explanation_endpoint_maps_provider_failure_to_502(tmp_path):
+    class FailedBlockExplanationAssistant(FakeAssistant):
+        def create_block_explanation(self, exercise, block, student_code, block_state):
+            raise BlockExplanationServiceError("A IA não pôde explicar este bloco agora.")
+
+    app = create_app({
+        "TESTING": True,
+        "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+        "GENERATOR": FakeGenerator(),
+        "ASSISTANT": FailedBlockExplanationAssistant(),
+    })
+    client = app.test_client()
+    exercise_id = create_approved_exercise(client)
+
+    response = client.post(
+        f"/api/exercises/{exercise_id}/blocks/read/explanation",
+        json={"studentCode": "", "blockState": "pending"},
+    )
+
+    assert response.status_code == 502
 
 
 def test_final_review_endpoint_returns_feedback(assistant_client):

@@ -6,7 +6,7 @@ from pathlib import Path
 from flask import Flask, jsonify, request
 
 try:
-    from .ai import MissingAIConfiguration, OpenAIAssistantService
+    from .ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
     from .storage import ExerciseStore
     from .student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
     from .validation import (
@@ -16,7 +16,7 @@ try:
         normalize_generated_payload,
     )
 except ImportError:  # pragma: no cover - supports `python backend/flow_live/app.py`
-    from flow_live.ai import MissingAIConfiguration, OpenAIAssistantService
+    from flow_live.ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
     from flow_live.storage import ExerciseStore
     from flow_live.student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
     from flow_live.validation import (
@@ -39,6 +39,10 @@ except ImportError:  # pragma: no cover
 
 def clean(value):
     return str(value or "").strip()
+
+
+MAX_BLOCK_EXPLANATION_CODE_LENGTH = 12000
+BLOCK_EXPLANATION_STATES = {"pending", "partial", "completed"}
 
 
 def require_fields(payload, fields):
@@ -283,6 +287,40 @@ def create_app(test_config=None):
         except MissingAIConfiguration as exc:
             return jsonify({"error": str(exc)}), 503
         return jsonify({"hint": hint})
+
+    @app.post("/api/exercises/<exercise_id>/blocks/<block_id>/explanation")
+    def create_block_explanation(exercise_id, block_id):
+        exercise = store.get_exercise(exercise_id)
+        if exercise is None:
+            return jsonify({"error": "Exercise not found."}), 404
+
+        block = next((item for item in exercise["blocks"] if item["id"] == block_id), None)
+        if block is None:
+            return jsonify({"error": "Block not found."}), 404
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not isinstance(payload.get("studentCode", ""), str):
+            return jsonify({"error": "studentCode must be a string."}), 400
+
+        student_code = payload.get("studentCode", "")
+        block_state = payload.get("blockState")
+        if block_state not in BLOCK_EXPLANATION_STATES:
+            return jsonify({"error": "blockState is invalid."}), 400
+        if len(student_code) > MAX_BLOCK_EXPLANATION_CODE_LENGTH:
+            return jsonify({"error": "studentCode is too long."}), 400
+
+        try:
+            explanation = assistant.create_block_explanation(
+                exercise,
+                block,
+                student_code,
+                block_state,
+            )
+        except MissingAIConfiguration as exc:
+            return jsonify({"error": str(exc)}), 503
+        except BlockExplanationServiceError as exc:
+            return jsonify({"error": str(exc)}), 502
+        return jsonify({"explanation": explanation})
 
     @app.post("/api/exercises/<exercise_id>/final-review")
     def create_final_review(exercise_id):
