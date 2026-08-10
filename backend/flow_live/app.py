@@ -280,7 +280,21 @@ def create_app(test_config=None):
         if exercise is None:
             return jsonify({"error": "Exercise not found."}), 404
         try:
-            blocks = normalize_regenerated_blocks(exercise, assistant.regenerate_rubrics(exercise))
+            generated = assistant.regenerate_rubrics(exercise)
+            for repair_attempt in range(MAX_RUBRIC_REPAIR_ATTEMPTS + 1):
+                try:
+                    blocks = normalize_regenerated_blocks(exercise, generated)
+                    break
+                except GeneratedPayloadError as error:
+                    if not is_reference_order_error(error) or repair_attempt == MAX_RUBRIC_REPAIR_ATTEMPTS:
+                        raise
+                    generated = assistant.repair_rubrics(
+                        exercise,
+                        generated.get("blocks", []) if isinstance(generated, dict) else [],
+                        str(error),
+                    )
+            else:  # pragma: no cover - loop always breaks or raises.
+                raise GeneratedPayloadError("Could not repair generated rubrics.")
             candidate = store.create_rubric_candidate(exercise_id, blocks, attempt=1)
         except MissingAIConfiguration as exc:
             return jsonify({"error": str(exc)}), 503
