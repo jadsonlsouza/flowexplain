@@ -11,6 +11,10 @@ class MissingAIConfiguration(RuntimeError):
     pass
 
 
+class BlockExplanationServiceError(RuntimeError):
+    pass
+
+
 STRUCTURAL_RUBRIC_CONTRACT = """
 rubric deve ser sempre um objeto JSON com allOf e anyOf. allOf contém requisitos simultaneamente obrigatórios. anyOf contém grupos completos de alternativas; só use alternativas quando forem explicitamente equivalentes no código gabarito.
 Cada requisito precisa usar exatamente um destes formatos:
@@ -124,6 +128,38 @@ def build_hint_messages(exercise, student_code, pending_blocks):
                 {
                     "prompt": exercise["prompt"],
                     "blocksPending": pending_blocks,
+                    "studentCode": student_code,
+                },
+                ensure_ascii=False,
+            ),
+        },
+    ]
+
+
+def build_block_explanation_messages(exercise, block, student_code, block_state):
+    system = """
+Você é um tutor de Python. Explique somente o bloco selecionado em português do Brasil,
+com no máximo duas frases curtas. Você pode citar estruturas ou nomes que apareçam no
+código do aluno. Se não houver evidência relacionada, explique a finalidade geral do bloco.
+Não escreva código Python ou pseudocódigo. Não forneça operador, constante, variável esperada,
+expressão, saída exata, solução completa ou passos para chegar à solução.
+Para estado parcial, indique apenas a categoria a revisar, sem nomear a substituição correta.
+""".strip()
+    return [
+        {"role": "system", "content": system},
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "prompt": exercise["prompt"],
+                    "block": {
+                        "id": block["id"],
+                        "label": block["label"],
+                        "kind": block["kind"],
+                        "hint": block["hint"],
+                        "rubric": block["rubric"],
+                    },
+                    "blockState": block_state,
                     "studentCode": student_code,
                 },
                 ensure_ascii=False,
@@ -267,6 +303,27 @@ class OpenAIAssistantService:
             temperature=0.4,
             max_tokens=220,
         )
+        return response.choices[0].message.content.strip()
+
+    def create_block_explanation(self, exercise, block, student_code, block_state):
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=build_block_explanation_messages(
+                    exercise,
+                    block,
+                    student_code,
+                    block_state,
+                ),
+                temperature=0.2,
+                max_tokens=90,
+            )
+        except Exception as exc:
+            raise BlockExplanationServiceError(
+                "A IA não pôde explicar este bloco agora."
+            ) from exc
         return response.choices[0].message.content.strip()
 
     def create_final_review(self, exercise, student_code, run_result):

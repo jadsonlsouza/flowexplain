@@ -1,6 +1,7 @@
 import json
 
 import pytest
+import flow_live.ai as ai
 
 from flow_live.ai import (
     MissingAIConfiguration,
@@ -175,6 +176,32 @@ def test_student_flow_prompt_uses_reference_flow_but_not_reference_code():
     assert '[{"type":"call","name":"input"}]' in messages[0]["content"]
 
 
+def test_block_explanation_prompt_uses_selected_block_and_prohibits_solution_details():
+    exercise = exercise_fixture()
+    block = exercise["blocks"][0]
+
+    messages = ai.build_block_explanation_messages(
+        exercise, block, "nota = int(input())", "partial"
+    )
+
+    system_prompt = messages[0]["content"]
+    user_payload = json.loads(messages[1]["content"])
+
+    assert "no máximo duas frases curtas" in system_prompt
+    assert "Não escreva código Python ou pseudocódigo" in system_prompt
+    assert "operador, constante, variável esperada" in system_prompt
+    assert user_payload["block"] == {
+        "id": "read_note",
+        "label": "Ler nota",
+        "kind": "input",
+        "hint": "Leia a nota.",
+        "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
+    }
+    assert user_payload["blockState"] == "partial"
+    assert user_payload["studentCode"] == "nota = int(input())"
+    assert "segredo do gabarito" not in "\n".join(message["content"] for message in messages)
+
+
 def test_openai_service_requires_api_key():
     service = OpenAIAssistantService(api_key="", model="gpt-4o")
 
@@ -205,6 +232,38 @@ class FakeCompletions:
 class FakeClient:
     def __init__(self, content):
         self.chat = type("Chat", (), {"completions": FakeCompletions(content)})
+
+
+class FailingCompletions:
+    def create(self, **_kwargs):
+        raise RuntimeError("provider unavailable")
+
+
+class FailingClient:
+    def __init__(self):
+        self.chat = type("Chat", (), {"completions": FailingCompletions()})
+
+
+def test_openai_service_requests_short_block_explanation():
+    client = FakeClient("Revise a leitura.")
+    service = OpenAIAssistantService(api_key="test", model="gpt-4o", client=client)
+
+    explanation = service.create_block_explanation(
+        exercise_fixture(), exercise_fixture()["blocks"][0], "nota = input()", "pending"
+    )
+
+    assert explanation == "Revise a leitura."
+    assert client.chat.completions.calls[0]["temperature"] == 0.2
+    assert client.chat.completions.calls[0]["max_tokens"] == 90
+
+
+def test_openai_service_wraps_provider_errors_for_block_explanations():
+    service = OpenAIAssistantService(api_key="test", model="gpt-4o", client=FailingClient())
+
+    with pytest.raises(RuntimeError):
+        service.create_block_explanation(
+            exercise_fixture(), exercise_fixture()["blocks"][0], "", "pending"
+        )
 
 
 def test_openai_service_parses_generation_json():
