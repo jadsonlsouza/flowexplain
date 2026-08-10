@@ -193,6 +193,18 @@ def test_natural_language_prompt_declares_the_complete_json_contract():
     assert user_payload["answer"] == "Primeiro leio a nota e depois tomo uma decisão."
 
 
+def test_natural_language_prompt_requires_feedback_depth_and_standard_shapes():
+    system_prompt = build_natural_language_evaluation_messages(
+        exercise_fixture(), "Leio a nota e tomo uma decisão."
+    )[0]["content"]
+
+    assert "3 a 5 frases" in system_prompt
+    assert "paralelogramo" in system_prompt
+    assert "retângulo" in system_prompt
+    assert "losango" in system_prompt
+    assert "terminal" in system_prompt
+
+
 def test_block_explanation_prompt_uses_selected_block_and_prohibits_solution_details():
     exercise = exercise_fixture()
     block = exercise["blocks"][0]

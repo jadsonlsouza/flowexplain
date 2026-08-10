@@ -332,13 +332,20 @@ Use exatamente esta estrutura, preenchendo todos os campos:
   }
 }
 
-score deve ser um inteiro de 0 a 100. feedback deve ter no máximo duas frases curtas,
-focar nos principais acertos ou lacunas lógicas e não entregar a solução. studentMermaid deve
-sempre começar com flowchart TD, usar rótulos em português e não incluir código Python nos
-rótulos. nodes deve ser sempre uma lista, mesmo quando vazia. comparison deve ser sempre um
-objeto; coveredReferenceNodeIds e missingReferenceNodeIds devem ser listas com IDs presentes
-em blocks, e summary deve ser uma frase curta. Avalie a lógica descrita, inclusive ordem,
-repetições e decisões relevantes. Nunca revele o Mermaid de referência no feedback.
+score deve ser um inteiro de 0 a 100. feedback deve ser um único parágrafo em português com
+3 a 5 frases concisas: explique acertos relevantes, lacunas lógicas e uma próxima ideia
+conceitual para revisar, sem entregar a solução. studentMermaid deve sempre começar com
+flowchart TD, usar rótulos em português e não incluir código Python nos rótulos.
+
+Use obrigatoriamente as formas Mermaid pelo propósito de cada nó: início e fim usam terminal,
+por exemplo A(["Início"]); leitura, entrada, impressão e saída usam paralelogramo, por exemplo
+A[/"Ler valor"/]; cálculos, inicializações e transformações usam retângulo, por exemplo
+A["Atualizar total"]; condições e perguntas usam losango, por exemplo A{"Valor é válido?"}.
+Não use uma forma de processo para entrada, saída ou decisão. nodes deve ser sempre uma lista,
+mesmo quando vazia. comparison deve ser sempre um objeto; coveredReferenceNodeIds e
+missingReferenceNodeIds devem ser listas com IDs presentes em blocks, e summary deve ser uma
+frase curta. Avalie a lógica descrita, inclusive ordem, repetições e decisões relevantes.
+Nunca revele o Mermaid de referência no feedback.
 """.strip()
     return [{"role": "system", "content": system}, {"role": "user", "content": json.dumps({"prompt": exercise["prompt"], "referenceMermaid": exercise["mermaid"], "blocks": [{"id": block["mermaidNodeId"], "label": block["label"]} for block in exercise["blocks"]], "answer": answer}, ensure_ascii=False)}]
 

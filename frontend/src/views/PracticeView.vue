@@ -496,10 +496,16 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <p v-if="naturalLanguageError" class="status status-error">{{ naturalLanguageError }}</p>
-      <section v-if="naturalLanguageEvaluation" data-testid="natural-language-result" class="feedback-box">
-        <strong>{{ naturalLanguageEvaluation.score }}% {{ naturalLanguageEvaluation.isCorrect ? 'Correta' : '' }}</strong>
-        <p>{{ naturalLanguageEvaluation.feedback }}</p>
-        <MermaidChart :code="naturalLanguageEvaluation.studentMermaid" />
+      <section v-if="naturalLanguageEvaluation" data-testid="natural-language-result" class="natural-language-result">
+        <section data-testid="natural-language-feedback" class="natural-language-section feedback-box">
+          <h3>Feedback da avaliação</h3>
+          <strong>{{ naturalLanguageEvaluation.score }}% {{ naturalLanguageEvaluation.isCorrect ? 'Correta' : '' }}</strong>
+          <p>{{ naturalLanguageEvaluation.feedback }}</p>
+        </section>
+        <section data-testid="natural-language-flow" class="natural-language-section">
+          <h3>Seu fluxograma</h3>
+          <MermaidChart :code="naturalLanguageEvaluation.studentMermaid" />
+        </section>
       </section>
       <section v-if="naturalLanguageEvaluation?.isCorrect && exercise" data-testid="reference-flow" class="feedback-box">
         <strong>Fluxograma do gabarito</strong>

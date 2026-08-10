@@ -317,6 +317,34 @@ pre,
   gap: 18px;
 }
 
+.natural-language-result {
+  display: grid;
+  gap: 18px;
+}
+
+.natural-language-section {
+  margin: 0;
+  border: 1px solid #dbe4ee;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 16px;
+}
+
+.natural-language-section h3,
+.natural-language-section p {
+  margin: 0;
+}
+
+.natural-language-section h3 {
+  margin-bottom: 10px;
+  font-size: 1rem;
+}
+
+.natural-language-section p {
+  margin-top: 10px;
+  line-height: 1.55;
+}
+
 .flow-column,
 .work-column {
   min-width: 0;

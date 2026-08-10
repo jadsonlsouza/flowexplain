@@ -965,6 +965,9 @@ describe('PracticeView', () => {
 
     expect(wrapper.find('.practice-natural-layout').exists()).toBe(true);
     expect(wrapper.find('[data-testid="natural-language-result"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="natural-language-feedback"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="natural-language-flow"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="natural-language-feedback"]').text()).toContain('70%');
     expect(wrapper.find('[data-testid="reference-flow"]').exists()).toBe(false);
   });
 
