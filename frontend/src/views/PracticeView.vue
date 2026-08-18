@@ -416,8 +416,7 @@ onBeforeUnmount(() => {
         <p>{{ exercise.prompt }}</p>
       </article>
 
-      <template>
-        <PythonEditor v-model="studentCode" />
+      <PythonEditor v-model="studentCode" />
 
       <StudentFlowPanel
         v-if="exercise"
@@ -464,9 +463,8 @@ onBeforeUnmount(() => {
           {{ reviewLoading ? 'Verificando...' : 'Verificar solução' }}
         </button>
       </div>
-        <p v-if="hint" class="feedback-box">{{ hint }}</p>
-        <p v-if="finalReview" class="feedback-box">{{ finalReview }}</p>
-      </template>
+      <p v-if="hint" class="feedback-box">{{ hint }}</p>
+      <p v-if="finalReview" class="feedback-box">{{ finalReview }}</p>
     </section>
   </section>
 

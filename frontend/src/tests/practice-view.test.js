@@ -955,6 +955,7 @@ describe('PracticeView', () => {
 
     expect(wrapper.find('textarea[aria-label="Código Python do aluno"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="natural-language-answer"]').exists()).toBe(false);
+    expect(wrapper.find('.work-column > template').exists()).toBe(false);
   });
 
   it('shows the learner flow below the response in the full-width natural-language layout', async () => {
