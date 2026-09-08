@@ -3,7 +3,7 @@ import json
 import pytest
 
 from flow_live.ai import BlockExplanationServiceError, MissingAIConfiguration
-from flow_live.app import create_app
+from flow_live.app import create_app, normalize_regenerated_blocks
 
 
 class FakeGenerator:
@@ -26,6 +26,91 @@ class FakeGenerator:
             ],
             "examples": examples,
         }
+
+
+def canonical_exercise_fixture():
+    payload = {
+        "title": "Dobro",
+        "subject": "Entrada",
+        "prompt": "Leia um número e mostre o dobro.",
+        "referenceCode": "n = int(input())\nprint(n * 2)",
+        "mermaid": 'flowchart TD\nA(["Início"])\nB[/"Ler número"/]\nC["Mostrar resultado"]\nD(["Fim"])\nA --> B\nB --> C\nC --> D',
+        "blocks": [
+            {
+                "id": "read",
+                "mermaidNodeId": "B",
+                "label": "Ler número",
+                "kind": "input",
+                "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
+                "hint": "Leia o número.",
+                "explanation": {
+                    "summary": "Lê o número.",
+                    "pythonSnippet": "n = int(input())",
+                    "sourceLines": [1],
+                    "steps": ["Solicita um valor.", "Converte o valor para inteiro."],
+                },
+            },
+            {
+                "id": "show",
+                "mermaidNodeId": "C",
+                "label": "Mostrar resultado",
+                "kind": "output",
+                "rubric": {"allOf": [{"type": "call", "name": "print"}], "anyOf": []},
+                "hint": "Mostre o resultado.",
+                "explanation": {
+                    "summary": "Mostra o dobro.",
+                    "pythonSnippet": "print(n * 2)",
+                    "sourceLines": [2],
+                    "steps": ["Calcula o dobro.", "Exibe o resultado."],
+                },
+            },
+        ],
+        "terminalExplanation": {
+            "summary": "Encerra mostrando o resultado.",
+            "finalAnswer": "print(n * 2)",
+            "sourceLines": [2],
+            "steps": ["Calcula o dobro.", "Exibe a resposta final."],
+        },
+        "examples": [],
+    }
+    return {
+        "title": payload["title"],
+        "subject": {"name": payload["subject"]},
+        "prompt": payload["prompt"],
+        "referenceCode": payload["referenceCode"],
+        "mermaid": payload["mermaid"],
+        "blocks": payload["blocks"],
+        "generationPayload": payload,
+    }
+
+
+def test_normalize_regenerated_blocks_keeps_canonical_explanations():
+    exercise = canonical_exercise_fixture()
+    generated = {
+        "blocks": [
+            {
+                "id": "read",
+                "mermaidNodeId": "B",
+                "label": "Ler número",
+                "kind": "input",
+                "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
+                "hint": "Leia o número.",
+            },
+            {
+                "id": "show",
+                "mermaidNodeId": "C",
+                "label": "Mostrar resultado",
+                "kind": "output",
+                "rubric": {"allOf": [{"type": "call", "name": "print"}], "anyOf": []},
+                "hint": "Mostre o resultado.",
+            },
+        ]
+    }
+
+    blocks = normalize_regenerated_blocks(exercise, generated)
+
+    assert blocks[0]["explanation"] == exercise["blocks"][0]["explanation"]
+    assert blocks[1]["explanation"] == exercise["blocks"][1]["explanation"]
 
 
 class InvalidJsonGenerator:

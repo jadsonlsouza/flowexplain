@@ -1,3 +1,4 @@
+import ast
 import re
 import unicodedata
 
@@ -160,6 +161,9 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
     blocks = data.get("blocks")
     if not isinstance(blocks, list) or not blocks:
         raise GeneratedPayloadError("blocks must contain at least one block.")
+    has_canonical_explanations = "terminalExplanation" in data or any(
+        isinstance(block, dict) and "explanation" in block for block in blocks
+    )
 
     normalized_blocks = []
     seen_block_ids = set()
@@ -180,34 +184,38 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
         rubric = normalize_rubric(block.get("rubric"))
         if rubric.get("legacy"):
             raise GeneratedPayloadError("legacy rubric requires regeneration.")
-        normalized_blocks.append(
-            {
-                "id": block_id,
-                "mermaidNodeId": mermaid_node_id,
-                "label": clean_required(block.get("label"), "block label"),
-                "kind": clean_required(block.get("kind"), "block kind"),
-                "rubric": rubric,
-                "hint": clean_required(block.get("hint"), "block hint"),
-                "explanation": normalize_canonical_explanation(
-                    block.get("explanation"),
-                    reference_code,
-                    "pythonSnippet",
-                    2,
-                    5,
-                    "block explanation",
-                ),
-            }
-        )
+        normalized_block = {
+            "id": block_id,
+            "mermaidNodeId": mermaid_node_id,
+            "label": clean_required(block.get("label"), "block label"),
+            "kind": clean_required(block.get("kind"), "block kind"),
+            "rubric": rubric,
+            "hint": clean_required(block.get("hint"), "block hint"),
+        }
+        if has_canonical_explanations:
+            normalized_block["explanation"] = normalize_canonical_explanation(
+                block.get("explanation"),
+                reference_code,
+                "pythonSnippet",
+                2,
+                5,
+                "block explanation",
+            )
+        normalized_blocks.append(normalized_block)
 
     validate_block_reference_order(normalized_blocks)
-    terminal_explanation = normalize_canonical_explanation(
-        data.get("terminalExplanation"),
-        reference_code,
-        "finalAnswer",
-        2,
-        4,
-        "terminalExplanation",
-    )
+    terminal_explanation = None
+    if has_canonical_explanations:
+        validate_canonical_block_coverage(mermaid_node_ids, terminal_node_ids, normalized_blocks)
+        terminal_explanation = normalize_canonical_explanation(
+            data.get("terminalExplanation"),
+            reference_code,
+            "finalAnswer",
+            2,
+            4,
+            "terminalExplanation",
+        )
+        validate_terminal_final_answer(reference_code, terminal_explanation["finalAnswer"])
 
     raw_examples = data.get("examples", [])
     if not isinstance(raw_examples, list):
@@ -228,16 +236,18 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
 
     mermaid = normalize_mermaid_node_shapes(mermaid, normalized_blocks)
 
-    return {
+    normalized_payload = {
         "title": clean_first_present(data.get("title"), "Exercício sem título"),
         "subject": clean_first_present(data.get("subject"), "Sem assunto"),
         "prompt": clean_first_present(data.get("prompt"), fallback_prompt),
         "referenceCode": reference_code,
         "mermaid": mermaid,
         "blocks": normalized_blocks,
-        "terminalExplanation": terminal_explanation,
         "examples": examples,
     }
+    if terminal_explanation is not None:
+        normalized_payload["terminalExplanation"] = terminal_explanation
+    return normalized_payload
 
 
 def normalize_mermaid_node_shapes(mermaid, blocks):
@@ -347,6 +357,44 @@ def source_lines_cover_snippet(reference_code, snippet, source_lines):
             return True
         start = reference_code.find(snippet, start + 1)
     return False
+
+
+def validate_canonical_block_coverage(mermaid_node_ids, terminal_node_ids, blocks):
+    covered_node_ids = {block["mermaidNodeId"] for block in blocks}
+    missing_node_ids = sorted((mermaid_node_ids - terminal_node_ids) - covered_node_ids)
+    if missing_node_ids:
+        raise GeneratedPayloadError(
+            f"missing canonical block explanations for Mermaid node ids: {', '.join(missing_node_ids)}"
+        )
+
+
+def validate_terminal_final_answer(reference_code, final_answer):
+    try:
+        tree = ast.parse(reference_code)
+    except SyntaxError as error:
+        raise GeneratedPayloadError(
+            "terminalExplanation.finalAnswer requires valid referenceCode."
+        ) from error
+
+    output_statements = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "print"
+    ]
+    if not output_statements:
+        raise GeneratedPayloadError(
+            "terminalExplanation.finalAnswer requires a final response-producing print statement."
+        )
+
+    final_output = max(output_statements, key=lambda node: (node.end_lineno, node.end_col_offset))
+    final_output_source = ast.get_source_segment(reference_code, final_output)
+    if final_answer != final_output_source:
+        raise GeneratedPayloadError(
+            "terminalExplanation.finalAnswer must reproduce the complete final response-producing source block."
+        )
 
 
 def normalize_rubric(rubric):

@@ -81,10 +81,20 @@ def normalize_regenerated_blocks(exercise, generated):
         raise GeneratedPayloadError("Generated blocks must preserve identity, label, kind, and order.")
 
     existing_hints = {block["id"]: block.get("hint", "") for block in exercise["blocks"]}
+    existing_explanations = {
+        block["id"]: block["explanation"]
+        for block in exercise.get("generationPayload", {}).get("blocks", [])
+        if isinstance(block, dict) and "explanation" in block
+    }
     generated_blocks = [
         {
-            **block,
+            **{field: value for field, value in block.items() if field != "explanation"},
             "hint": clean(block.get("hint")) or existing_hints.get(block.get("id"), ""),
+            **(
+                {"explanation": existing_explanations[block.get("id")]}
+                if block.get("id") in existing_explanations
+                else {}
+            ),
         }
         for block in generated_blocks
     ]

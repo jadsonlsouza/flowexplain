@@ -31,7 +31,41 @@ def valid_payload():
                         "Converte o valor para número inteiro.",
                     ],
                 },
-            }
+            },
+            {
+                "id": "calculate_double",
+                "mermaidNodeId": "C",
+                "label": "Calcular dobro",
+                "kind": "process",
+                "rubric": {"allOf": [{"type": "call", "name": "print"}], "anyOf": []},
+                "hint": "Use o número lido no cálculo.",
+                "explanation": {
+                    "summary": "Calcula o dobro do número informado.",
+                    "pythonSnippet": "n * 2",
+                    "sourceLines": [2],
+                    "steps": [
+                        "Usa o número que foi lido.",
+                        "Multiplica o valor por dois.",
+                    ],
+                },
+            },
+            {
+                "id": "show_result",
+                "mermaidNodeId": "D",
+                "label": "Mostrar resultado",
+                "kind": "output",
+                "rubric": {"allOf": [{"type": "call", "name": "print"}], "anyOf": []},
+                "hint": "Mostre o resultado no fim.",
+                "explanation": {
+                    "summary": "Exibe o dobro calculado.",
+                    "pythonSnippet": "print(n * 2)",
+                    "sourceLines": [2],
+                    "steps": [
+                        "Calcula o dobro do número.",
+                        "Mostra o valor final.",
+                    ],
+                },
+            },
         ],
         "terminalExplanation": {
             "summary": "Exibe o resultado final calculado.",
@@ -94,6 +128,34 @@ def test_normalize_keeps_valid_terminal_explanation():
     }
 
 
+def test_normalize_rejects_terminal_answer_that_omits_the_final_output_statement():
+    payload = valid_payload()
+    payload["terminalExplanation"]["finalAnswer"] = "n * 2"
+
+    with pytest.raises(GeneratedPayloadError, match="terminalExplanation.finalAnswer"):
+        normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+
+def test_normalize_rejects_canonical_payload_missing_a_nonterminal_mermaid_node():
+    payload = valid_payload()
+    payload["blocks"] = [block for block in payload["blocks"] if block["mermaidNodeId"] != "C"]
+
+    with pytest.raises(GeneratedPayloadError, match="missing canonical block"):
+        normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+
+def test_normalize_keeps_legacy_payload_without_canonical_explanations():
+    payload = valid_payload()
+    payload.pop("terminalExplanation")
+    for block in payload["blocks"]:
+        block.pop("explanation")
+
+    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+    assert "terminalExplanation" not in normalized
+    assert all("explanation" not in block for block in normalized["blocks"])
+
+
 def test_normalize_generated_payload_coerces_input_and_output_nodes_to_parallelograms():
     payload = valid_payload()
     payload["mermaid"] = (
@@ -108,26 +170,6 @@ def test_normalize_generated_payload_coerces_input_and_output_nodes_to_parallelo
         'C --> D\n'
         'D --> E'
     )
-    payload["blocks"].append(
-        {
-            "id": "show_result",
-            "mermaidNodeId": "D",
-            "label": "Mostrar resultado",
-            "kind": "output",
-            "rubric": {"allOf": [{"type": "call", "name": "print"}], "anyOf": []},
-            "hint": "Mostre o resultado no fim.",
-            "explanation": {
-                "summary": "Exibe o dobro calculado.",
-                "pythonSnippet": "print(n * 2)",
-                "sourceLines": [2],
-                "steps": [
-                    "Calcula o dobro do número.",
-                    "Mostra o valor final.",
-                ],
-            },
-        }
-    )
-
     normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
 
     assert 'B[/"Ler número"/]' in normalized["mermaid"]
@@ -191,8 +233,9 @@ def test_normalize_uses_fallbacks_for_whitespace_only_top_level_fields():
     payload["subject"] = "\n\t"
     payload["prompt"] = "   "
     payload["referenceCode"] = "\n  "
-    payload["blocks"][0]["explanation"]["pythonSnippet"] = "print(1)"
-    payload["blocks"][0]["explanation"]["sourceLines"] = [1]
+    for block in payload["blocks"]:
+        block["explanation"]["pythonSnippet"] = "print(1)"
+        block["explanation"]["sourceLines"] = [1]
     payload["terminalExplanation"]["finalAnswer"] = "print(1)"
     payload["terminalExplanation"]["sourceLines"] = [1]
 
