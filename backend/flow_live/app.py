@@ -277,7 +277,7 @@ def create_app(test_config=None):
                     fallback_code=reference_code,
                 )
                 exercise_id = store.create_draft(normalized)
-                exercise = store.get_exercise(exercise_id)
+                exercise = store.approve_exercise(exercise_id)
                 rows.append(
                     {
                         "row": source_row,

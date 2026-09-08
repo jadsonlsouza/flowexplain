@@ -1340,7 +1340,7 @@ def test_student_flow_endpoint_rejects_invalid_generated_payload(tmp_path, assis
     assert response.status_code == 422
 
 
-def test_evaluator_csv_import_isolates_failed_rows_and_persists_later_drafts(tmp_path):
+def test_evaluator_csv_import_isolates_failed_rows_and_approves_later_questions(tmp_path):
     generator = RowFailureGenerator()
     app = create_app(
         {
@@ -1378,7 +1378,7 @@ def test_evaluator_csv_import_isolates_failed_rows_and_persists_later_drafts(tmp
     ]
     assert [call[0] for call in generator.calls] == ["Primeira", "Falha", "Terceira"]
     created = [result["rows"][index]["exercise"] for index in (0, 2)]
-    assert [exercise["status"] for exercise in created] == ["draft", "draft"]
+    assert [exercise["status"] for exercise in created] == ["approved", "approved"]
     assert [exercise["subject"]["name"] for exercise in created] == ["Saída", "Laços"]
 
 
