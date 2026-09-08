@@ -136,9 +136,38 @@ def test_normalize_rejects_terminal_answer_that_omits_the_final_output_statement
         normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
 
 
+def test_normalize_requires_the_complete_trailing_output_sequence_for_terminal_answer():
+    payload = valid_payload()
+    payload["referenceCode"] = "n = int(input())\nprint('Total: ', end='')\nprint(n * 2)"
+    for block in payload["blocks"][1:]:
+        block["explanation"]["sourceLines"] = [3]
+    payload["terminalExplanation"]["finalAnswer"] = "print(n * 2)"
+    payload["terminalExplanation"]["sourceLines"] = [3]
+
+    with pytest.raises(GeneratedPayloadError, match="terminalExplanation.finalAnswer"):
+        normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+
 def test_normalize_rejects_canonical_payload_missing_a_nonterminal_mermaid_node():
     payload = valid_payload()
     payload["blocks"] = [block for block in payload["blocks"] if block["mermaidNodeId"] != "C"]
+
+    with pytest.raises(GeneratedPayloadError, match="missing canonical block"):
+        normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+
+def test_normalize_rejects_canonical_payload_missing_an_implicit_edge_endpoint():
+    payload = valid_payload()
+    payload["mermaid"] = (
+        'flowchart TD\n'
+        'A(["Início"])\n'
+        'B[/"Ler número"/]\n'
+        'E(["Fim"])\n'
+        'A --> B\n'
+        'B --> C\n'
+        'C --> E'
+    )
+    payload["blocks"] = [payload["blocks"][0]]
 
     with pytest.raises(GeneratedPayloadError, match="missing canonical block"):
         normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")

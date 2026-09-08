@@ -13,6 +13,10 @@ NODE_DECLARATION_PATTERN = re.compile(
     r"(?:^|(?<=[\s>-]))([A-Za-z][\w-]*)\s*(\(\[.*?\]\)|\[/.*?/\]|\[.*?\]|\{.*?\}|\(.*?\))",
     re.MULTILINE,
 )
+EDGE_ENDPOINT_PATTERN = re.compile(
+    r"^\s*([A-Za-z][\w-]*)(?:\s*(?:\(\[.*?\]\)|\[/.*?/\]|\[.*?\]|\{.*?\}|\(.*?\)))?"
+    r"\s*--(?:[^>\n]*?--)?\s*>\s*([A-Za-z][\w-]*)"
+)
 OCCURRENCE_FIELDS = {
     "bindOccurrence",
     "insideRef",
@@ -77,6 +81,17 @@ def extract_mermaid_node_ids(mermaid):
             continue
         for match in NODE_PATTERN.finditer(stripped):
             node_ids.add(match.group(1))
+    return node_ids
+
+
+def extract_mermaid_coverage_node_ids(mermaid):
+    node_ids = extract_mermaid_node_ids(mermaid)
+    for line in str(mermaid or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.lower().startswith(("flowchart", "graph")):
+            continue
+        for match in EDGE_ENDPOINT_PATTERN.finditer(stripped):
+            node_ids.update(match.groups())
     return node_ids
 
 
@@ -148,7 +163,7 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
         if node["id"] in seen_mermaid_node_ids:
             raise GeneratedPayloadError(f"duplicate Mermaid node id: {node['id']}")
         seen_mermaid_node_ids.add(node["id"])
-    mermaid_node_ids = extract_mermaid_node_ids(mermaid)
+    mermaid_node_ids = extract_mermaid_coverage_node_ids(mermaid)
     if not mermaid_node_ids:
         raise GeneratedPayloadError("mermaid must contain nodes.")
     terminal_node_ids = extract_mermaid_terminal_node_ids(mermaid)
@@ -376,25 +391,41 @@ def validate_terminal_final_answer(reference_code, final_answer):
             "terminalExplanation.finalAnswer requires valid referenceCode."
         ) from error
 
-    output_statements = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Expr)
-        and isinstance(node.value, ast.Call)
-        and isinstance(node.value.func, ast.Name)
-        and node.value.func.id == "print"
-    ]
-    if not output_statements:
+    trailing_outputs = []
+    for statement in reversed(tree.body):
+        if not is_print_statement(statement):
+            break
+        trailing_outputs.append(statement)
+    if not trailing_outputs:
         raise GeneratedPayloadError(
             "terminalExplanation.finalAnswer requires a final response-producing print statement."
         )
 
-    final_output = max(output_statements, key=lambda node: (node.end_lineno, node.end_col_offset))
-    final_output_source = ast.get_source_segment(reference_code, final_output)
+    final_output_source = extract_source_sequence(
+        reference_code,
+        trailing_outputs[-1],
+        trailing_outputs[0],
+    )
     if final_answer != final_output_source:
         raise GeneratedPayloadError(
             "terminalExplanation.finalAnswer must reproduce the complete final response-producing source block."
         )
+
+
+def is_print_statement(statement):
+    return (
+        isinstance(statement, ast.Expr)
+        and isinstance(statement.value, ast.Call)
+        and isinstance(statement.value.func, ast.Name)
+        and statement.value.func.id == "print"
+    )
+
+
+def extract_source_sequence(source, first_statement, last_statement):
+    lines = source.splitlines(keepends=True)
+    start = sum(len(line) for line in lines[: first_statement.lineno - 1]) + first_statement.col_offset
+    end = sum(len(line) for line in lines[: last_statement.end_lineno - 1]) + last_statement.end_col_offset
+    return source[start:end]
 
 
 def normalize_rubric(rubric):
