@@ -155,6 +155,20 @@ CONTRATO ESTRUTURAL
     ]
 
 
+def build_exercise_repair_messages(generated, validation_error):
+    system = """
+Corrija um exercício Python gerado que falhou na validação. Responda somente JSON válido.
+Preserve o enunciado, código gabarito e intenção do exercício. Corrija exclusivamente o que for necessário para resolver o erro informado.
+Nunca use uma referência antes do Bind correspondente. Toda comparação precisa de variável, constante e owner válidos.
+terminalExplanation.finalAnswer deve reproduzir literalmente todo o bloco final que produz a saída do código gabarito.
+As explicações devem apontar para trechos literais do referenceCode.
+""".strip()
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps({"generated": generated, "validationError": validation_error}, ensure_ascii=False)},
+    ]
+
+
 def build_rubric_revision_messages(exercise, candidate_blocks, failures):
     system = f"""
 Você é um tutor de programação Python. Revise critérios estruturais que falharam ao validar o código gabarito.
@@ -379,6 +393,13 @@ class OpenAIAssistantService:
             response_format={"type": "json_object"},
             messages=build_exercise_generation_messages(prompt, reference_code, subject, examples),
             temperature=0.3,
+        )
+        return json.loads(response.choices[0].message.content)
+
+    def repair_generated_exercise(self, generated, validation_error):
+        response = self.client.chat.completions.create(
+            model=self.model, response_format={"type": "json_object"},
+            messages=build_exercise_repair_messages(generated, validation_error), temperature=0,
         )
         return json.loads(response.choices[0].message.content)
 

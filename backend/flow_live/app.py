@@ -271,11 +271,14 @@ def create_app(test_config=None):
                 continue
             try:
                 generated = generator.generate_exercise(prompt, reference_code, subject, [])
-                normalized = normalize_generated_payload(
-                    generated,
-                    fallback_prompt=prompt,
-                    fallback_code=reference_code,
-                )
+                for repair_attempt in range(3):
+                    try:
+                        normalized = normalize_generated_payload(generated, fallback_prompt=prompt, fallback_code=reference_code)
+                        break
+                    except GeneratedPayloadError as exc:
+                        if repair_attempt == 2 or not hasattr(generator, "repair_generated_exercise"):
+                            raise
+                        generated = generator.repair_generated_exercise(generated, str(exc))
                 exercise_id = store.create_draft(normalized)
                 exercise = store.approve_exercise(exercise_id)
                 rows.append(
