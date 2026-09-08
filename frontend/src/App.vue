@@ -3,6 +3,8 @@ import { ref } from 'vue';
 import { ApiClient } from './api/client.js';
 import CatalogView from './views/CatalogView.vue';
 import CreateExerciseView from './views/CreateExerciseView.vue';
+import CsvImportView from './views/CsvImportView.vue';
+import EvaluatorCampaignView from './views/EvaluatorCampaignView.vue';
 import PracticeView from './views/PracticeView.vue';
 import ReviewDraftView from './views/ReviewDraftView.vue';
 
@@ -23,6 +25,14 @@ function showCatalog() {
 
 function showCreate() {
   currentView.value = 'create';
+}
+
+function showCsvImport() {
+  currentView.value = 'evaluator-import';
+}
+
+function showEvaluatorCampaigns() {
+  currentView.value = 'evaluator-campaigns';
 }
 
 function reviewDraft(draft) {
@@ -70,6 +80,12 @@ function setPracticeAnswerModes(modes) {
         <button class="nav-button" type="button" data-testid="nav-create" @click="showCreate">
           Criar exercício
         </button>
+        <button class="nav-button" type="button" data-testid="nav-evaluator-import" @click="showCsvImport">
+          Importar questões
+        </button>
+        <button class="nav-button" type="button" data-testid="nav-evaluator-campaigns" @click="showEvaluatorCampaigns">
+          Avaliações
+        </button>
       </nav>
     </header>
 
@@ -82,6 +98,14 @@ function setPracticeAnswerModes(modes) {
       v-else-if="currentView === 'create'"
       :api="api"
       @draft-created="reviewDraft"
+    />
+    <CsvImportView
+      v-else-if="currentView === 'evaluator-import'"
+      :api="api"
+    />
+    <EvaluatorCampaignView
+      v-else-if="currentView === 'evaluator-campaigns'"
+      :api="api"
     />
     <ReviewDraftView
       v-else-if="currentView === 'review' && currentDraft"

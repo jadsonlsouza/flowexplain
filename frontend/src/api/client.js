@@ -110,6 +110,46 @@ export class ApiClient {
     return data.evaluation;
   }
 
+  async importEvaluatorCsv(file) {
+    const form = new FormData();
+    form.append('file', file);
+    return this.requestForm('/api/evaluator/imports', form);
+  }
+
+  async listEvaluatorExercises() {
+    const data = await this.request('/api/evaluator/exercises');
+    return data.exercises || [];
+  }
+
+  async listEvaluatorBatches() {
+    const data = await this.request('/api/evaluator/batches');
+    return data.batches || [];
+  }
+
+  async createEvaluatorBatch(payload) {
+    const data = await this.request('/api/evaluator/batches', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return data.batch;
+  }
+
+  evaluatorBatchExportUrl(batchId) {
+    return `${this.baseUrl}/api/evaluator/batches/${encodeURIComponent(batchId)}/export.csv`;
+  }
+
+  async requestForm(path, form) {
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      method: 'POST',
+      body: form,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error || 'Erro inesperado.');
+    }
+    return data;
+  }
+
   async request(path, options = {}) {
     const response = await fetch(`${this.baseUrl}${path}`, {
       ...options,

@@ -101,4 +101,32 @@ describe('ApiClient', () => {
       }),
     );
   });
+
+  it('uses evaluator administration endpoints', async () => {
+    const file = new File(['enunciado,codigo\nTeste,print(1)'], 'questoes.csv', { type: 'text/csv' });
+    global.fetch = vi.fn(async (url) => ({
+      ok: true,
+      json: async () => {
+        if (String(url).endsWith('/imports')) return { created: 1, rows: [] };
+        if (String(url).endsWith('/exercises')) return { exercises: [{ id: 'e1' }] };
+        return { batch: { id: 'b1', accessCode: 'FLOW-123' } };
+      },
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    await expect(client.importEvaluatorCsv(file)).resolves.toEqual({ created: 1, rows: [] });
+    await expect(client.listEvaluatorExercises()).resolves.toEqual([{ id: 'e1' }]);
+    await expect(client.createEvaluatorBatch({ name: 'Grupo A', exerciseIds: ['e1'] })).resolves.toEqual({ id: 'b1', accessCode: 'FLOW-123' });
+
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      'http://localhost:4000/api/evaluator/imports',
+      expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
+    );
+    expect(fetch).toHaveBeenNthCalledWith(
+      3,
+      'http://localhost:4000/api/evaluator/batches',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ name: 'Grupo A', exerciseIds: ['e1'] }) }),
+    );
+  });
 });

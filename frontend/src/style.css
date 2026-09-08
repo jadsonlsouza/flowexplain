@@ -283,6 +283,62 @@ pre,
   color: #991b1b;
 }
 
+.status-success {
+  color: #166534;
+  font-weight: 700;
+}
+
+.import-result-list,
+.selection-list {
+  display: grid;
+  gap: 10px;
+}
+
+.selection-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #dbe4ee;
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.selection-row input {
+  width: 18px;
+  height: 18px;
+}
+
+.selection-row span {
+  display: grid;
+  gap: 3px;
+}
+
+.selection-row small {
+  color: #64748b;
+}
+
+.access-code-box {
+  display: grid;
+  gap: 6px;
+  border: 1px solid #86efac;
+  border-radius: 8px;
+  background: #f0fdf4;
+  color: #14532d;
+  padding: 14px;
+}
+
+.access-code-box strong {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 1.3rem;
+}
+
+.download-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 .code-pill {
   width: fit-content;
   border-radius: 8px;
