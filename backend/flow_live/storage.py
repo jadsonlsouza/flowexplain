@@ -57,6 +57,55 @@ create table if not exists rubric_candidates (
     attempt integer not null,
     expires_at text not null
 );
+
+create table if not exists evaluator_batches (
+    id text primary key,
+    name text not null,
+    access_code text not null unique,
+    status text not null check(status in ('open', 'closed')),
+    created_at text not null
+);
+
+create table if not exists evaluator_batch_exercises (
+    batch_id text not null references evaluator_batches(id) on delete cascade,
+    exercise_id text not null,
+    sort_order integer not null,
+    snapshot_json text not null,
+    primary key (batch_id, exercise_id),
+    unique (batch_id, sort_order)
+);
+
+create table if not exists evaluator_sessions (
+    id text primary key,
+    batch_id text not null references evaluator_batches(id) on delete cascade,
+    reviewer_name text not null,
+    reviewer_name_key text not null,
+    status text not null check(status in ('active', 'completed')),
+    created_at text not null,
+    updated_at text not null,
+    unique (batch_id, reviewer_name_key)
+);
+
+create table if not exists evaluator_reviews (
+    session_id text not null references evaluator_sessions(id) on delete cascade,
+    exercise_id text not null,
+    opinion text not null default '',
+    completed_at text,
+    created_at text not null,
+    updated_at text not null,
+    primary key (session_id, exercise_id)
+);
+
+create table if not exists evaluator_block_reviews (
+    session_id text not null references evaluator_sessions(id) on delete cascade,
+    exercise_id text not null,
+    block_id text not null,
+    is_correct integer not null check(is_correct in (0, 1)),
+    observation text not null,
+    created_at text not null,
+    updated_at text not null,
+    primary key (session_id, exercise_id, block_id)
+);
 """
 
 
@@ -70,11 +119,15 @@ class ExerciseStore:
         conn = sqlite3.connect(self.database_path)
         conn.row_factory = sqlite3.Row
         conn.execute("pragma foreign_keys = on")
+        conn.execute("pragma journal_mode = wal")
+        conn.execute("pragma busy_timeout = 5000")
         return conn
 
     def init_db(self):
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            ensure_column(conn, "exercises", "terminal_explanation_json", "text")
+            ensure_column(conn, "flow_blocks", "explanation_json", "text")
 
     def create_draft(self, payload):
         now = utc_now()
@@ -98,7 +151,7 @@ class ExerciseStore:
                 """
                 update exercises
                    set subject_id = ?, title = ?, prompt = ?, reference_code = ?,
-                       mermaid = ?, generation_payload_json = ?, updated_at = ?
+                       mermaid = ?, generation_payload_json = ?, terminal_explanation_json = ?, updated_at = ?
                  where id = ?
                 """,
                 (
@@ -108,6 +161,9 @@ class ExerciseStore:
                     payload["referenceCode"],
                     payload["mermaid"],
                     json.dumps(payload, ensure_ascii=False),
+                    json.dumps(payload["terminalExplanation"], ensure_ascii=False)
+                    if "terminalExplanation" in payload
+                    else None,
                     now,
                     exercise_id,
                 ),
@@ -244,6 +300,374 @@ class ExerciseStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def list_evaluator_exercises(self):
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                select e.id, e.title, e.prompt, e.status, s.name as subject_name,
+                       e.terminal_explanation_json is not null
+                       and exists (select 1 from flow_blocks b where b.exercise_id = e.id)
+                       and not exists (
+                           select 1 from flow_blocks b
+                            where b.exercise_id = e.id and b.explanation_json is null
+                       ) as canonical_explanation_available
+                  from exercises e
+                  join subjects s on s.id = e.subject_id
+                 where e.status = 'approved'
+                 order by lower(e.title), e.id
+                """
+            ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "title": row["title"],
+                "prompt": row["prompt"],
+                "status": row["status"],
+                "subjectName": row["subject_name"],
+                "canonicalExplanationAvailable": bool(row["canonical_explanation_available"]),
+            }
+            for row in rows
+        ]
+
+    def create_evaluator_batch(self, name, exercise_ids):
+        cleaned_name = clean_evaluator_name(name, "Batch name")
+        validated_ids = validate_exercise_ids(exercise_ids)
+        now = utc_now()
+        batch_id = uuid4().hex
+
+        with self.connect() as conn:
+            snapshots = []
+            for exercise_id in validated_ids:
+                exercise = get_exercise_from_connection(conn, exercise_id)
+                if exercise is None:
+                    raise KeyError("Exercise not found.")
+                snapshots.append(serialize_exercise_snapshot(exercise))
+
+            access_code = create_access_code(conn)
+            conn.execute(
+                """
+                insert into evaluator_batches (id, name, access_code, status, created_at)
+                values (?, ?, ?, 'open', ?)
+                """,
+                (batch_id, cleaned_name, access_code, now),
+            )
+            for sort_order, snapshot in enumerate(snapshots):
+                conn.execute(
+                    """
+                    insert into evaluator_batch_exercises (batch_id, exercise_id, sort_order, snapshot_json)
+                    values (?, ?, ?, ?)
+                    """,
+                    (batch_id, snapshot["id"], sort_order, json.dumps(snapshot, ensure_ascii=False)),
+                )
+
+        return {
+            "id": batch_id,
+            "name": cleaned_name,
+            "accessCode": access_code,
+            "status": "open",
+            "exerciseCount": len(snapshots),
+            "createdAt": now,
+        }
+
+    def list_evaluator_batches(self):
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                select b.id, b.name, b.access_code, b.status, b.created_at,
+                       count(e.exercise_id) as exercise_count
+                  from evaluator_batches b
+                  left join evaluator_batch_exercises e on e.batch_id = b.id
+                 group by b.id, b.name, b.access_code, b.status, b.created_at
+                 order by b.created_at desc, b.id desc
+                """
+            ).fetchall()
+        return [serialize_evaluator_batch(row) for row in rows]
+
+    def open_evaluator_session(self, access_code, reviewer_name):
+        cleaned_code = str(access_code or "").strip().upper()
+        cleaned_name = clean_evaluator_name(reviewer_name, "Reviewer name")
+        reviewer_name_key = cleaned_name.casefold()
+        now = utc_now()
+
+        with self.connect() as conn:
+            batch = conn.execute(
+                "select id from evaluator_batches where access_code = ?", (cleaned_code,)
+            ).fetchone()
+            if batch is None:
+                raise KeyError("Evaluator batch not found.")
+            session = conn.execute(
+                """
+                select id, batch_id, reviewer_name, status
+                  from evaluator_sessions
+                 where batch_id = ? and reviewer_name_key = ?
+                """,
+                (batch["id"], reviewer_name_key),
+            ).fetchone()
+            if session is None:
+                session_id = uuid4().hex
+                conn.execute(
+                    """
+                    insert into evaluator_sessions (
+                        id, batch_id, reviewer_name, reviewer_name_key, status, created_at, updated_at
+                    ) values (?, ?, ?, ?, 'active', ?, ?)
+                    """,
+                    (session_id, batch["id"], cleaned_name, reviewer_name_key, now, now),
+                )
+                return {
+                    "id": session_id,
+                    "batchId": batch["id"],
+                    "reviewerName": cleaned_name,
+                    "status": "active",
+                }
+        return serialize_evaluator_session(session)
+
+    def get_evaluator_session_progress(self, session_id):
+        with self.connect() as conn:
+            session = get_evaluator_session(conn, session_id)
+            snapshot_rows = conn.execute(
+                """
+                select exercise_id, snapshot_json
+                  from evaluator_batch_exercises
+                 where batch_id = ?
+                 order by sort_order
+                """,
+                (session["batch_id"],),
+            ).fetchall()
+            review_rows = conn.execute(
+                """
+                select exercise_id, opinion, completed_at, updated_at
+                  from evaluator_reviews
+                 where session_id = ?
+                """,
+                (session_id,),
+            ).fetchall()
+            block_review_rows = conn.execute(
+                """
+                select exercise_id, block_id, is_correct, observation, updated_at
+                  from evaluator_block_reviews
+                 where session_id = ?
+                """,
+                (session_id,),
+            ).fetchall()
+
+        reviews = {row["exercise_id"]: row for row in review_rows}
+        block_reviews = {}
+        for row in block_review_rows:
+            block_reviews.setdefault(row["exercise_id"], {})[row["block_id"]] = row
+
+        questions = []
+        for row in snapshot_rows:
+            snapshot = json.loads(row["snapshot_json"])
+            review = reviews.get(row["exercise_id"])
+            question = dict(snapshot)
+            question["generalReview"] = (
+                {
+                    "opinion": review["opinion"],
+                    "updatedAt": review["updated_at"],
+                }
+                if review is not None
+                else None
+            )
+            question["completedAt"] = review["completed_at"] if review is not None else None
+            saved_block_reviews = block_reviews.get(row["exercise_id"], {})
+            question["blockReviews"] = [
+                {
+                    "blockId": block["id"],
+                    "isCorrect": bool(saved_block_reviews[block["id"]]["is_correct"]),
+                    "observation": saved_block_reviews[block["id"]]["observation"],
+                    "updatedAt": saved_block_reviews[block["id"]]["updated_at"],
+                }
+                for block in snapshot["blocks"]
+                if block["id"] in saved_block_reviews
+            ]
+            questions.append(question)
+
+        first_uncompleted_question_id = next(
+            (question["id"] for question in questions if question["completedAt"] is None), None
+        )
+        return {
+            "session": serialize_evaluator_session(session),
+            "questions": questions,
+            "firstUncompletedQuestionId": first_uncompleted_question_id,
+        }
+
+    def save_evaluator_general_review(self, session_id, exercise_id, opinion):
+        if not isinstance(opinion, str):
+            raise ValueError("Opinion must be a string.")
+        now = utc_now()
+        with self.connect() as conn:
+            ensure_snapshot_exercise(conn, session_id, exercise_id)
+            conn.execute(
+                """
+                insert into evaluator_reviews (
+                    session_id, exercise_id, opinion, completed_at, created_at, updated_at
+                ) values (?, ?, ?, null, ?, ?)
+                on conflict(session_id, exercise_id) do update set
+                    opinion = excluded.opinion,
+                    updated_at = excluded.updated_at
+                """,
+                (session_id, exercise_id, opinion, now, now),
+            )
+        return {"exerciseId": exercise_id, "opinion": opinion, "updatedAt": now}
+
+    def save_evaluator_block_review(self, session_id, exercise_id, block_id, is_correct, observation):
+        if not isinstance(is_correct, bool):
+            raise ValueError("is_correct must be a bool.")
+        if not isinstance(observation, str):
+            raise ValueError("Observation must be a string.")
+        now = utc_now()
+        with self.connect() as conn:
+            snapshot = ensure_snapshot_exercise(conn, session_id, exercise_id)
+            if block_id not in {block["id"] for block in snapshot["blocks"]}:
+                raise KeyError("Block not found in evaluator snapshot.")
+            conn.execute(
+                """
+                insert into evaluator_block_reviews (
+                    session_id, exercise_id, block_id, is_correct, observation, created_at, updated_at
+                ) values (?, ?, ?, ?, ?, ?, ?)
+                on conflict(session_id, exercise_id, block_id) do update set
+                    is_correct = excluded.is_correct,
+                    observation = excluded.observation,
+                    updated_at = excluded.updated_at
+                """,
+                (session_id, exercise_id, block_id, int(is_correct), observation, now, now),
+            )
+        return {
+            "exerciseId": exercise_id,
+            "blockId": block_id,
+            "isCorrect": is_correct,
+            "observation": observation,
+            "updatedAt": now,
+        }
+
+    def complete_evaluator_question(self, session_id, exercise_id):
+        now = utc_now()
+        with self.connect() as conn:
+            snapshot = ensure_snapshot_exercise(conn, session_id, exercise_id)
+            saved_block_ids = {
+                row["block_id"]
+                for row in conn.execute(
+                    """
+                    select block_id from evaluator_block_reviews
+                     where session_id = ? and exercise_id = ?
+                    """,
+                    (session_id, exercise_id),
+                ).fetchall()
+            }
+            required_block_ids = {block["id"] for block in snapshot["blocks"]}
+            if not required_block_ids.issubset(saved_block_ids):
+                raise ValueError("Cannot complete question until every snapshot block has a saved block decision.")
+            conn.execute(
+                """
+                insert into evaluator_reviews (
+                    session_id, exercise_id, opinion, completed_at, created_at, updated_at
+                ) values (?, ?, '', ?, ?, ?)
+                on conflict(session_id, exercise_id) do update set
+                    completed_at = excluded.completed_at,
+                    updated_at = excluded.updated_at
+                """,
+                (session_id, exercise_id, now, now, now),
+            )
+
+        progress = self.get_evaluator_session_progress(session_id)
+        next_question_id = progress["firstUncompletedQuestionId"]
+        if next_question_id is None:
+            with self.connect() as conn:
+                conn.execute(
+                    "update evaluator_sessions set status = 'completed', updated_at = ? where id = ?",
+                    (utc_now(), session_id),
+                )
+            progress = self.get_evaluator_session_progress(session_id)
+        progress["nextQuestionId"] = next_question_id
+        return progress
+
+    def export_evaluator_batch(self, batch_id):
+        with self.connect() as conn:
+            batch = conn.execute(
+                "select * from evaluator_batches where id = ?", (batch_id,)
+            ).fetchone()
+            if batch is None:
+                raise KeyError("Evaluator batch not found.")
+            sessions = conn.execute(
+                """
+                select * from evaluator_sessions
+                 where batch_id = ?
+                 order by lower(reviewer_name), id
+                """,
+                (batch_id,),
+            ).fetchall()
+            snapshots = conn.execute(
+                """
+                select exercise_id, snapshot_json
+                  from evaluator_batch_exercises
+                 where batch_id = ?
+                 order by sort_order
+                """,
+                (batch_id,),
+            ).fetchall()
+            reviews = conn.execute(
+                """
+                select session_id, exercise_id, opinion, completed_at, updated_at
+                  from evaluator_reviews
+                 where session_id in (select id from evaluator_sessions where batch_id = ?)
+                """,
+                (batch_id,),
+            ).fetchall()
+            block_reviews = conn.execute(
+                """
+                select session_id, exercise_id, block_id, is_correct, observation, updated_at
+                  from evaluator_block_reviews
+                 where session_id in (select id from evaluator_sessions where batch_id = ?)
+                """,
+                (batch_id,),
+            ).fetchall()
+
+        reviews_by_key = {(row["session_id"], row["exercise_id"]): row for row in reviews}
+        block_reviews_by_key = {
+            (row["session_id"], row["exercise_id"], row["block_id"]): row for row in block_reviews
+        }
+        rows = []
+        for session in sessions:
+            for snapshot_row in snapshots:
+                snapshot = json.loads(snapshot_row["snapshot_json"])
+                general_review = reviews_by_key.get((session["id"], snapshot["id"]))
+                terminal_explanation = snapshot.get("terminalExplanation") or {}
+                for block in snapshot["blocks"]:
+                    explanation = block.get("explanation") or {}
+                    block_review = block_reviews_by_key.get((session["id"], snapshot["id"], block["id"]))
+                    rows.append(
+                        {
+                            "batchId": batch["id"],
+                            "batchName": batch["name"],
+                            "batchAccessCode": batch["access_code"],
+                            "batchStatus": batch["status"],
+                            "batchCreatedAt": batch["created_at"],
+                            "reviewerName": session["reviewer_name"],
+                            "questionId": snapshot["id"],
+                            "questionTitle": snapshot["title"],
+                            "blockId": block["id"],
+                            "blockLabel": block["label"],
+                            "blockKind": block["kind"],
+                            "explanationSummary": explanation.get("summary"),
+                            "explanationPythonSnippet": explanation.get("pythonSnippet"),
+                            "explanationSourceLines": serialize_json_field(explanation.get("sourceLines")),
+                            "explanationSteps": serialize_json_field(explanation.get("steps")),
+                            "terminalExplanationSummary": terminal_explanation.get("summary"),
+                            "terminalExplanationFinalAnswer": terminal_explanation.get("finalAnswer"),
+                            "terminalExplanationSourceLines": serialize_json_field(
+                                terminal_explanation.get("sourceLines")
+                            ),
+                            "terminalExplanationSteps": serialize_json_field(terminal_explanation.get("steps")),
+                            "decision": bool(block_review["is_correct"]) if block_review else None,
+                            "observation": block_review["observation"] if block_review else None,
+                            "generalOpinion": general_review["opinion"] if general_review else None,
+                            "generalReviewUpdatedAt": general_review["updated_at"] if general_review else None,
+                            "blockReviewUpdatedAt": block_review["updated_at"] if block_review else None,
+                            "questionCompletedAt": general_review["completed_at"] if general_review else None,
+                        }
+                    )
+        return rows
+
     def _ensure_subject(self, conn, name, now):
         cleaned = str(name).strip()
         if not cleaned:
@@ -263,9 +687,9 @@ class ExerciseStore:
             """
             insert into exercises (
                 id, subject_id, status, title, prompt, reference_code, mermaid,
-                generation_payload_json, created_at, updated_at, approved_at
+                generation_payload_json, terminal_explanation_json, created_at, updated_at, approved_at
             )
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 exercise_id,
@@ -276,6 +700,9 @@ class ExerciseStore:
                 payload["referenceCode"],
                 payload["mermaid"],
                 json.dumps(payload, ensure_ascii=False),
+                json.dumps(payload["terminalExplanation"], ensure_ascii=False)
+                if "terminalExplanation" in payload
+                else None,
                 now,
                 now,
                 approved_at,
@@ -311,9 +738,9 @@ class ExerciseStore:
             conn.execute(
                 """
                 insert into flow_blocks (
-                    id, exercise_id, mermaid_node_id, label, kind, sort_order, rubric_json, hint
+                    id, exercise_id, mermaid_node_id, label, kind, sort_order, rubric_json, hint, explanation_json
                 )
-                values (?, ?, ?, ?, ?, ?, ?, ?)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     block["id"],
@@ -324,13 +751,17 @@ class ExerciseStore:
                     index,
                     json.dumps(block["rubric"], ensure_ascii=False),
                     block["hint"],
+                    json.dumps(block["explanation"], ensure_ascii=False)
+                    if "explanation" in block
+                    else None,
                 ),
             )
 
 
 def serialize_exercise(row, blocks, examples):
-    serialized_blocks = [
-        {
+    serialized_blocks = []
+    for block in blocks:
+        serialized_block = {
             "id": block["id"],
             "mermaidNodeId": block["mermaid_node_id"],
             "label": block["label"],
@@ -338,11 +769,12 @@ def serialize_exercise(row, blocks, examples):
             "rubric": json.loads(block["rubric_json"]),
             "hint": block["hint"],
         }
-        for block in blocks
-    ]
+        if block["explanation_json"] is not None:
+            serialized_block["explanation"] = json.loads(block["explanation_json"])
+        serialized_blocks.append(serialized_block)
     serialized_blocks = add_inferred_blocks(row["mermaid"], serialized_blocks)
 
-    return {
+    exercise = {
         "id": row["id"],
         "status": row["status"],
         "title": row["title"],
@@ -366,6 +798,120 @@ def serialize_exercise(row, blocks, examples):
             for example in examples
         ],
     }
+    if row["terminal_explanation_json"] is not None:
+        exercise["terminalExplanation"] = json.loads(row["terminal_explanation_json"])
+    return exercise
+
+
+def get_exercise_from_connection(conn, exercise_id):
+    row = conn.execute(
+        """
+        select e.*, s.id as subject_id_value, s.name as subject_name
+          from exercises e
+          join subjects s on s.id = e.subject_id
+         where e.id = ?
+        """,
+        (exercise_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    blocks = conn.execute(
+        "select * from flow_blocks where exercise_id = ? order by sort_order", (exercise_id,)
+    ).fetchall()
+    examples = conn.execute(
+        "select * from test_examples where exercise_id = ? order by sort_order", (exercise_id,)
+    ).fetchall()
+    return serialize_exercise(row, blocks, examples)
+
+
+def serialize_exercise_snapshot(exercise):
+    return {
+        **{key: value for key, value in exercise.items() if key not in {"created_at", "updated_at", "approved_at"}},
+        "createdAt": exercise["created_at"],
+        "updatedAt": exercise["updated_at"],
+        "approvedAt": exercise["approved_at"],
+    }
+
+
+def ensure_column(conn, table_name, column_name, column_definition):
+    columns = {row["name"] for row in conn.execute(f"pragma table_info({table_name})")}
+    if column_name not in columns:
+        conn.execute(f"alter table {table_name} add column {column_name} {column_definition}")
+
+
+def clean_evaluator_name(value, label):
+    cleaned = " ".join(str(value or "").split())
+    if not cleaned:
+        raise ValueError(f"{label} is required.")
+    return cleaned
+
+
+def validate_exercise_ids(exercise_ids):
+    if not isinstance(exercise_ids, list) or not exercise_ids:
+        raise ValueError("exercise_ids must be a non-empty list.")
+    if any(not isinstance(exercise_id, str) or not exercise_id.strip() for exercise_id in exercise_ids):
+        raise ValueError("exercise_ids must contain non-empty strings.")
+    if len(set(exercise_ids)) != len(exercise_ids):
+        raise ValueError("exercise_ids must be distinct.")
+    return exercise_ids
+
+
+def create_access_code(conn):
+    while True:
+        access_code = uuid4().hex[:8].upper()
+        existing = conn.execute(
+            "select 1 from evaluator_batches where access_code = ?", (access_code,)
+        ).fetchone()
+        if existing is None:
+            return access_code
+
+
+def serialize_evaluator_batch(row):
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "accessCode": row["access_code"],
+        "status": row["status"],
+        "exerciseCount": row["exercise_count"],
+        "createdAt": row["created_at"],
+    }
+
+
+def serialize_evaluator_session(row):
+    return {
+        "id": row["id"],
+        "batchId": row["batch_id"],
+        "reviewerName": row["reviewer_name"],
+        "status": row["status"],
+    }
+
+
+def get_evaluator_session(conn, session_id):
+    session = conn.execute(
+        "select id, batch_id, reviewer_name, status from evaluator_sessions where id = ?", (session_id,)
+    ).fetchone()
+    if session is None:
+        raise KeyError("Evaluator session not found.")
+    return session
+
+
+def ensure_snapshot_exercise(conn, session_id, exercise_id):
+    session = get_evaluator_session(conn, session_id)
+    snapshot = conn.execute(
+        """
+        select snapshot_json
+          from evaluator_batch_exercises
+         where batch_id = ? and exercise_id = ?
+        """,
+        (session["batch_id"], exercise_id),
+    ).fetchone()
+    if snapshot is None:
+        raise KeyError("Exercise not found in evaluator batch.")
+    return json.loads(snapshot["snapshot_json"])
+
+
+def serialize_json_field(value):
+    return json.dumps(value, ensure_ascii=False) if value is not None else None
 
 
 def serialize_rubric_candidate(row):

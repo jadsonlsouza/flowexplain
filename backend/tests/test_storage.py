@@ -277,3 +277,185 @@ def test_update_draft_raises_for_approved_exercise(tmp_path):
 
     with pytest.raises(ValueError, match="Only draft exercises can be edited."):
         store.update_draft(exercise_id, sample_payload())
+
+
+def canonical_payload(title="Somar pares"):
+    payload = sample_payload()
+    payload["title"] = title
+    payload["blocks"][0]["explanation"] = {
+        "summary": "Lê o número que será usado no cálculo.",
+        "pythonSnippet": "total = 0",
+        "sourceLines": [1],
+        "steps": ["Inicializa o acumulador.", "Prepara a soma dos valores pares."],
+    }
+    payload["blocks"][1]["explanation"] = {
+        "summary": "Mostra o total calculado.",
+        "pythonSnippet": "print(total)",
+        "sourceLines": [2],
+        "steps": ["Exibe o valor acumulado.", "Finaliza a resposta do programa."],
+    }
+    payload["terminalExplanation"] = {
+        "summary": "O programa termina depois de mostrar o total.",
+        "finalAnswer": "print(total)",
+        "sourceLines": [2],
+        "steps": ["Exibe o resultado final.", "Encerra a execução."],
+    }
+    return payload
+
+
+def create_approved_exercise(store, title="Somar pares", canonical=True):
+    payload = canonical_payload(title) if canonical else sample_payload()
+    exercise_id = store.create_draft(payload)
+    store.approve_exercise(exercise_id)
+    return exercise_id
+
+
+def test_create_draft_round_trips_canonical_and_terminal_explanations(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+
+    exercise_id = store.create_draft(canonical_payload())
+
+    exercise = store.get_exercise(exercise_id)
+
+    assert exercise["blocks"][0]["explanation"] == {
+        "summary": "Lê o número que será usado no cálculo.",
+        "pythonSnippet": "total = 0",
+        "sourceLines": [1],
+        "steps": ["Inicializa o acumulador.", "Prepara a soma dos valores pares."],
+    }
+    assert exercise["terminalExplanation"]["finalAnswer"] == "print(total)"
+
+
+def test_evaluator_batch_snapshots_two_exercises_in_requested_order(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    first_exercise_id = create_approved_exercise(store, "Primeira questão")
+    second_exercise_id = create_approved_exercise(store, "Segunda questão")
+
+    selectable = store.list_evaluator_exercises()
+    batch = store.create_evaluator_batch("Lote de teste", [second_exercise_id, first_exercise_id])
+    session = store.open_evaluator_session(batch["accessCode"], "Ana")
+    progress = store.get_evaluator_session_progress(session["id"])
+    batches = store.list_evaluator_batches()
+
+    assert {exercise["id"] for exercise in selectable} == {first_exercise_id, second_exercise_id}
+    assert all(exercise["canonicalExplanationAvailable"] for exercise in selectable)
+    assert batch["name"] == "Lote de teste"
+    assert batch["exerciseCount"] == 2
+    assert [question["id"] for question in progress["questions"]] == [second_exercise_id, first_exercise_id]
+    assert progress["questions"][0]["title"] == "Segunda questão"
+    assert batches == [
+        {
+            "id": batch["id"],
+            "name": "Lote de teste",
+            "accessCode": batch["accessCode"],
+            "status": "open",
+            "exerciseCount": 2,
+            "createdAt": batch["createdAt"],
+        }
+    ]
+
+
+def test_open_evaluator_session_resumes_for_same_normalized_reviewer_name(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = create_approved_exercise(store)
+    batch = store.create_evaluator_batch("Lote", [exercise_id])
+
+    opened = store.open_evaluator_session(batch["accessCode"], "  Ana Silva  ")
+    resumed = store.open_evaluator_session(batch["accessCode"], "Ana   Silva")
+
+    assert resumed == opened
+    assert opened["reviewerName"] == "Ana Silva"
+
+
+def test_block_reviews_are_idempotent_and_gate_question_completion(tmp_path, monkeypatch):
+    timestamps = iter(
+        [
+            "2026-09-07T12:00:00+00:00",
+            "2026-09-07T12:01:00+00:00",
+            "2026-09-07T12:02:00+00:00",
+            "2026-09-07T12:03:00+00:00",
+            "2026-09-07T12:04:00+00:00",
+            "2026-09-07T12:05:00+00:00",
+            "2026-09-07T12:06:00+00:00",
+            "2026-09-07T12:07:00+00:00",
+            "2026-09-07T12:08:00+00:00",
+            "2026-09-07T12:09:00+00:00",
+            "2026-09-07T12:10:00+00:00",
+            "2026-09-07T12:11:00+00:00",
+        ]
+    )
+    monkeypatch.setattr(storage, "utc_now", lambda: next(timestamps))
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = create_approved_exercise(store)
+    batch = store.create_evaluator_batch("Lote", [exercise_id])
+    session = store.open_evaluator_session(batch["accessCode"], "Ana")
+
+    store.save_evaluator_general_review(session["id"], exercise_id, "")
+    first_save = store.save_evaluator_block_review(session["id"], exercise_id, "read_number", True, "Fiel")
+    second_save = store.save_evaluator_block_review(session["id"], exercise_id, "read_number", True, "Fiel")
+
+    with pytest.raises(ValueError, match="every snapshot block"):
+        store.complete_evaluator_question(session["id"], exercise_id)
+
+    store.save_evaluator_block_review(session["id"], exercise_id, "sum_even", False, "Ajustar o texto")
+    completion = store.complete_evaluator_question(session["id"], exercise_id)
+    progress = store.get_evaluator_session_progress(session["id"])
+
+    assert second_save["updatedAt"] == "2026-09-07T12:06:00+00:00"
+    assert progress["questions"][0]["generalReview"]["opinion"] == ""
+    assert progress["questions"][0]["blockReviews"] == [
+        {
+            "blockId": "read_number",
+            "isCorrect": True,
+            "observation": "Fiel",
+            "updatedAt": second_save["updatedAt"],
+        },
+        {
+            "blockId": "sum_even",
+            "isCorrect": False,
+            "observation": "Ajustar o texto",
+            "updatedAt": "2026-09-07T12:08:00+00:00",
+        },
+    ]
+    assert completion["nextQuestionId"] is None
+    assert progress["firstUncompletedQuestionId"] is None
+    assert progress["session"]["status"] == "completed"
+
+
+def test_export_evaluator_batch_includes_two_reviewers_and_unanswered_blocks(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = create_approved_exercise(store)
+    batch = store.create_evaluator_batch("Lote", [exercise_id])
+    ana = store.open_evaluator_session(batch["accessCode"], "Ana")
+    bruno = store.open_evaluator_session(batch["accessCode"], "Bruno")
+    store.save_evaluator_general_review(ana["id"], exercise_id, "Explicações claras")
+    store.save_evaluator_block_review(ana["id"], exercise_id, "read_number", True, "OK")
+
+    rows = store.export_evaluator_batch(batch["id"])
+
+    assert len(rows) == 4
+    assert {row["reviewerName"] for row in rows} == {"Ana", "Bruno"}
+    assert {row["blockId"] for row in rows} == {"read_number", "sum_even"}
+    answered = next(row for row in rows if row["reviewerName"] == "Ana" and row["blockId"] == "read_number")
+    assert answered["batchId"] == batch["id"]
+    assert answered["batchName"] == "Lote"
+    assert answered["batchAccessCode"] == batch["accessCode"]
+    assert answered["batchStatus"] == "open"
+    assert answered["questionId"] == exercise_id
+    assert answered["questionTitle"] == "Somar pares"
+    assert answered["blockLabel"] == "Ler número"
+    assert answered["blockKind"] == "input"
+    assert answered["explanationSummary"] == "Lê o número que será usado no cálculo."
+    assert answered["explanationPythonSnippet"] == "total = 0"
+    assert answered["explanationSourceLines"] == "[1]"
+    assert answered["explanationSteps"] == '["Inicializa o acumulador.", "Prepara a soma dos valores pares."]'
+    assert answered["decision"] is True
+    assert answered["observation"] == "OK"
+    assert answered["generalOpinion"] == "Explicações claras"
+    assert answered["generalReviewUpdatedAt"]
+    assert answered["blockReviewUpdatedAt"]
+    unanswered = next(
+        row for row in rows if row["reviewerName"] == "Bruno" and row["blockId"] == "sum_even"
+    )
+    assert unanswered["decision"] is None
+    assert unanswered["observation"] is None
