@@ -305,6 +305,35 @@ def create_app(test_config=None):
             }
         )
 
+    @app.post("/api/evaluator/import-row")
+    def import_evaluator_row():
+        payload = request.get_json(silent=True) or {}
+        prompt = clean(payload.get("enunciado"))
+        reference_code = clean(payload.get("codigo"))
+        subject = clean(payload.get("assunto")) or "Sem assunto"
+        missing = require_fields({"prompt": prompt, "referenceCode": reference_code}, ["prompt", "referenceCode"])
+        if missing:
+            return jsonify({"error": ", ".join(missing)}), 400
+        try:
+            generated = generator.generate_exercise(prompt, reference_code, subject, [])
+            for repair_attempt in range(3):
+                try:
+                    normalized = normalize_generated_payload(generated, fallback_prompt=prompt, fallback_code=reference_code)
+                    break
+                except GeneratedPayloadError as exc:
+                    if repair_attempt == 2 or not hasattr(generator, "repair_generated_exercise"):
+                        raise
+                    generated = generator.repair_generated_exercise(generated, str(exc))
+            exercise_id = store.create_draft(normalized)
+            exercise = store.approve_exercise(exercise_id)
+        except MissingAIConfiguration as exc:
+            return jsonify({"error": str(exc)}), 503
+        except json.JSONDecodeError:
+            return jsonify({"error": "AI response was not valid JSON."}), 422
+        except GeneratedPayloadError as exc:
+            return jsonify({"error": str(exc)}), 422
+        return jsonify({"exercise": exercise}), 201
+
     @app.get("/api/evaluator/exercises")
     def list_evaluator_exercises():
         return jsonify({"exercises": store.list_evaluator_exercises()})

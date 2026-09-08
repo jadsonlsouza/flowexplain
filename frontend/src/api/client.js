@@ -116,6 +116,11 @@ export class ApiClient {
     return this.requestForm('/api/evaluator/imports', form);
   }
 
+  async importEvaluatorRow(row) {
+    const data = await this.request('/api/evaluator/import-row', { method: 'POST', body: JSON.stringify(row) });
+    return data.exercise;
+  }
+
   async listEvaluatorExercises() {
     const data = await this.request('/api/evaluator/exercises');
     return data.exercises || [];

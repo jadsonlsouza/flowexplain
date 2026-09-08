@@ -7,6 +7,21 @@ const result = ref(null);
 const error = ref('');
 const loading = ref(false);
 
+function parseCsv(text) {
+  const rows = []; let row = []; let value = ''; let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === '"') { if (quoted && text[index + 1] === '"') { value += char; index += 1; } else quoted = !quoted; }
+    else if (char === ',' && !quoted) { row.push(value); value = ''; }
+    else if ((char === '\n' || char === '\r') && !quoted) { if (char === '\r' && text[index + 1] === '\n') index += 1; row.push(value); if (row.some((item) => item.trim())) rows.push(row); row = []; value = ''; }
+    else value += char;
+  }
+  if (value || row.length) { row.push(value); rows.push(row); }
+  const [header, ...data] = rows;
+  if (!header || !['enunciado', 'codigo'].every((name) => header.includes(name))) throw new Error('O CSV deve conter enunciado e codigo.');
+  return data.map((cells) => Object.fromEntries(header.map((name, index) => [name, cells[index] || '']))).filter((item) => item.enunciado || item.codigo);
+}
+
 function chooseFile(event) {
   selectedFile.value = event.target.files?.[0] || null;
   result.value = null;
@@ -18,7 +33,13 @@ async function importCsv() {
   loading.value = true;
   error.value = '';
   try {
-    result.value = await props.api.importEvaluatorCsv(selectedFile.value);
+    result.value = { created: 0, failed: 0, rows: [] };
+    const rows = parseCsv(await selectedFile.value.text());
+    for (let index = 0; index < rows.length; index += 1) {
+      result.value.rows.push({ row: index + 1, state: 'loading' });
+      try { await props.api.importEvaluatorRow(rows[index]); result.value.rows[index] = { row: index + 1, state: 'created' }; result.value.created += 1; }
+      catch (err) { result.value.rows[index] = { row: index + 1, state: 'error', error: err.message }; result.value.failed += 1; }
+    }
   } catch (err) {
     error.value = err.message || 'Não foi possível importar o arquivo.';
   } finally {
@@ -50,9 +71,10 @@ async function importCsv() {
       <p class="status">{{ result.created }} questão(ões) aprovada(s) e {{ result.failed }} com falha.</p>
       <div class="import-result-list">
         <article v-for="row in result.rows" :key="row.row" class="mini-card">
-          <strong>Linha {{ row.row }}{{ row.title ? `: ${row.title}` : '' }}</strong>
-          <span v-if="row.error" class="status-error">{{ row.error }}</span>
-          <span v-else class="status-success">Fluxograma gerado e disponível para avaliação.</span>
+          <strong>Questão {{ row.row }}</strong>
+          <span v-if="row.state === 'loading'" class="muted">Gerando fluxograma...</span>
+          <span v-else-if="row.state === 'error'" class="status-error">{{ row.error }}</span>
+          <span v-else class="status-success">Criada e disponível para avaliação.</span>
         </article>
       </div>
     </div>
