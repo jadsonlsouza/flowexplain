@@ -676,6 +676,20 @@ class ExerciseStore:
                     )
         return rows
 
+    def export_all_evaluator_batches(self):
+        with self.connect() as conn:
+            batch_ids = [
+                row["id"]
+                for row in conn.execute(
+                    "select id from evaluator_batches order by created_at, id"
+                ).fetchall()
+            ]
+
+        rows = []
+        for batch_id in batch_ids:
+            rows.extend(self.export_evaluator_batch(batch_id))
+        return rows
+
     def _ensure_subject(self, conn, name, now):
         cleaned = str(name).strip()
         if not cleaned:

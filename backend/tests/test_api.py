@@ -1661,6 +1661,37 @@ def test_evaluator_csv_export_includes_two_names_unanswered_rows_and_quoted_text
     assert bruno["observation"] == ""
 
 
+def test_evaluator_csv_export_all_batches_includes_every_batch(client):
+    exercise_id = create_approved_exercise(client)
+    first_batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Turma A", "exerciseIds": [exercise_id]},
+    ).get_json()["batch"]
+    second_batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Turma B", "exerciseIds": [exercise_id]},
+    ).get_json()["batch"]
+
+    for access_code, reviewer_name in (
+        (first_batch["accessCode"], "Ana"),
+        (second_batch["accessCode"], "Bruno"),
+    ):
+        client.post(
+            "/api/evaluator/access",
+            json={"accessCode": access_code, "reviewerName": reviewer_name},
+        )
+
+    response = client.get("/api/evaluator/export.csv")
+    rows = list(csv.DictReader(io.StringIO(response.data.decode("utf-8-sig"))))
+
+    assert response.status_code == 200
+    assert response.data.startswith(b"\xef\xbb\xbf")
+    assert response.mimetype == "text/csv"
+    assert "avaliacoes-todos-os-lotes.csv" in response.headers["Content-Disposition"]
+    assert {row["batchName"] for row in rows} == {"Turma A", "Turma B"}
+    assert {row["reviewerName"] for row in rows} == {"Ana", "Bruno"}
+
+
 def test_evaluator_api_maps_validation_and_missing_resources(client):
     invalid_batch = client.post(
         "/api/evaluator/batches",

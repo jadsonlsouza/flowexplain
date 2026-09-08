@@ -142,6 +142,10 @@ export class ApiClient {
     return `${this.baseUrl}/api/evaluator/batches/${encodeURIComponent(batchId)}/export.csv`;
   }
 
+  evaluatorAllBatchesExportUrl() {
+    return `${this.baseUrl}/api/evaluator/export.csv`;
+  }
+
   async openEvaluatorSession(payload) {
     return this.request('/api/evaluator/access', { method: 'POST', body: JSON.stringify(payload) });
   }

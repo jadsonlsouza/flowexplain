@@ -81,7 +81,10 @@ onMounted(load);
       </div>
     </section>
     <section class="panel stack">
-      <div class="section-heading"><h2>Lotes criados</h2></div>
+      <div class="section-heading">
+        <h2>Lotes criados</h2>
+        <a class="button secondary download-link" :href="props.api.evaluatorAllBatchesExportUrl()">Baixar todas as avaliações</a>
+      </div>
       <div class="mini-card-grid">
         <article v-for="batch in batches" :key="batch.id" class="mini-card">
           <strong>{{ batch.name }}</strong>

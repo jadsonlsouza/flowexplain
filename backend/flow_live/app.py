@@ -426,13 +426,7 @@ def create_app(test_config=None):
             return jsonify({"error": str(exc)}), 422
         return jsonify({"progress": progress})
 
-    @app.get("/api/evaluator/batches/<batch_id>/export.csv")
-    def export_evaluator_batch(batch_id):
-        try:
-            rows = store.export_evaluator_batch(batch_id)
-        except KeyError as exc:
-            return jsonify({"error": str(exc).strip("'")}), 404
-
+    def evaluator_csv_download(rows, filename):
         output = io.StringIO(newline="")
         if rows:
             writer = csv.DictWriter(output, fieldnames=list(rows[0]))
@@ -443,8 +437,23 @@ def create_app(test_config=None):
             data,
             mimetype="text/csv",
             as_attachment=True,
-            download_name=f"evaluator-batch-{batch_id}.csv",
+            download_name=filename,
         )
+
+    @app.get("/api/evaluator/export.csv")
+    def export_all_evaluator_batches():
+        return evaluator_csv_download(
+            store.export_all_evaluator_batches(),
+            "avaliacoes-todos-os-lotes.csv",
+        )
+
+    @app.get("/api/evaluator/batches/<batch_id>/export.csv")
+    def export_evaluator_batch(batch_id):
+        try:
+            rows = store.export_evaluator_batch(batch_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        return evaluator_csv_download(rows, f"evaluator-batch-{batch_id}.csv")
 
     @app.put("/api/exercises/<exercise_id>")
     def update_draft_exercise(exercise_id):
