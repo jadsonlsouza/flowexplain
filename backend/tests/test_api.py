@@ -1382,6 +1382,21 @@ def test_evaluator_csv_import_isolates_failed_rows_and_approves_later_questions(
     assert [exercise["subject"]["name"] for exercise in created] == ["Saída", "Laços"]
 
 
+def test_evaluator_import_row_skips_an_existing_prompt_and_reference_code(tmp_path):
+    generator = RowFailureGenerator()
+    app = create_app({"TESTING": True, "DATABASE_PATH": str(tmp_path / "db.sqlite"), "GENERATOR": generator, "ASSISTANT": None})
+    client = app.test_client()
+    payload = {"enunciado": "Primeira", "codigo": "print(1)", "assunto": "Saída"}
+
+    first = client.post("/api/evaluator/import-row", json=payload)
+    second = client.post("/api/evaluator/import-row", json=payload)
+
+    assert first.status_code == 201
+    assert second.status_code == 200
+    assert second.get_json()["skipped"] is True
+    assert len(generator.calls) == 1
+
+
 def test_evaluator_csv_import_rejects_non_exact_columns(client):
     response = client.post(
         "/api/evaluator/imports",

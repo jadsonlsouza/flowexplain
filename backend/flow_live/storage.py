@@ -209,6 +209,14 @@ class ExerciseStore:
             ).fetchall()
         return serialize_exercise(row, blocks, examples)
 
+    def find_exercise_by_prompt_and_reference_code(self, prompt, reference_code):
+        with self.connect() as conn:
+            row = conn.execute(
+                "select id from exercises where prompt = ? and reference_code = ? order by created_at limit 1",
+                (prompt, reference_code),
+            ).fetchone()
+        return self.get_exercise(row["id"]) if row else None
+
     def replace_blocks(self, exercise_id, blocks):
         with self.connect() as conn:
             current = conn.execute(

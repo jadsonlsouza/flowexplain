@@ -314,6 +314,9 @@ def create_app(test_config=None):
         missing = require_fields({"prompt": prompt, "referenceCode": reference_code}, ["prompt", "referenceCode"])
         if missing:
             return jsonify({"error": ", ".join(missing)}), 400
+        existing = store.find_exercise_by_prompt_and_reference_code(prompt, reference_code)
+        if existing is not None:
+            return jsonify({"exercise": existing, "skipped": True}), 200
         try:
             generated = generator.generate_exercise(prompt, reference_code, subject, [])
             for repair_attempt in range(3):

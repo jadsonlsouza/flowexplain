@@ -37,7 +37,7 @@ async function importCsv() {
     const rows = parseCsv(await selectedFile.value.text());
     for (let index = 0; index < rows.length; index += 1) {
       result.value.rows.push({ row: index + 1, state: 'loading' });
-      try { await props.api.importEvaluatorRow(rows[index]); result.value.rows[index] = { row: index + 1, state: 'created' }; result.value.created += 1; }
+      try { const response = await props.api.importEvaluatorRow(rows[index]); result.value.rows[index] = { row: index + 1, state: response.skipped ? 'skipped' : 'created' }; if (response.skipped) result.value.skipped = (result.value.skipped || 0) + 1; else result.value.created += 1; }
       catch (err) { result.value.rows[index] = { row: index + 1, state: 'error', error: err.message }; result.value.failed += 1; }
     }
   } catch (err) {
@@ -74,6 +74,7 @@ async function importCsv() {
           <strong>Questão {{ row.row }}</strong>
           <span v-if="row.state === 'loading'" class="muted">Gerando fluxograma...</span>
           <span v-else-if="row.state === 'error'" class="status-error">{{ row.error }}</span>
+          <span v-else-if="row.state === 'skipped'" class="muted">Já existia, ignorada.</span>
           <span v-else class="status-success">Criada e disponível para avaliação.</span>
         </article>
       </div>
