@@ -5,6 +5,8 @@ import CatalogView from './views/CatalogView.vue';
 import CreateExerciseView from './views/CreateExerciseView.vue';
 import CsvImportView from './views/CsvImportView.vue';
 import EvaluatorCampaignView from './views/EvaluatorCampaignView.vue';
+import EvaluatorAccessView from './views/EvaluatorAccessView.vue';
+import EvaluatorReviewView from './views/EvaluatorReviewView.vue';
 import PracticeView from './views/PracticeView.vue';
 import ReviewDraftView from './views/ReviewDraftView.vue';
 
@@ -14,6 +16,8 @@ const currentDraft = ref(null);
 const selectedExerciseId = ref(null);
 const practiceAnswerMode = ref('code');
 const practiceAnswerModes = ref([]);
+const evaluatorSession = ref(null);
+const evaluatorProgress = ref(null);
 
 function showCatalog() {
   currentView.value = 'catalog';
@@ -33,6 +37,13 @@ function showCsvImport() {
 
 function showEvaluatorCampaigns() {
   currentView.value = 'evaluator-campaigns';
+}
+
+function showEvaluatorAccess() { currentView.value = 'evaluator-access'; }
+function openEvaluatorSession(payload) {
+  evaluatorSession.value = payload.session;
+  evaluatorProgress.value = payload.progress;
+  currentView.value = 'evaluator-review';
 }
 
 function reviewDraft(draft) {
@@ -86,6 +97,7 @@ function setPracticeAnswerModes(modes) {
         <button class="nav-button" type="button" data-testid="nav-evaluator-campaigns" @click="showEvaluatorCampaigns">
           Avaliações
         </button>
+        <button class="nav-button" type="button" @click="showEvaluatorAccess">Acessar avaliação</button>
       </nav>
     </header>
 
@@ -107,6 +119,8 @@ function setPracticeAnswerModes(modes) {
       v-else-if="currentView === 'evaluator-campaigns'"
       :api="api"
     />
+    <EvaluatorAccessView v-else-if="currentView === 'evaluator-access'" :api="api" @opened="openEvaluatorSession" />
+    <EvaluatorReviewView v-else-if="currentView === 'evaluator-review' && evaluatorSession && evaluatorProgress" :api="api" :session="evaluatorSession" :initial-progress="evaluatorProgress" />
     <ReviewDraftView
       v-else-if="currentView === 'review' && currentDraft"
       :api="api"

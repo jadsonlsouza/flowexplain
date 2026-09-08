@@ -138,6 +138,30 @@ export class ApiClient {
     return `${this.baseUrl}/api/evaluator/batches/${encodeURIComponent(batchId)}/export.csv`;
   }
 
+  async openEvaluatorSession(payload) {
+    return this.request('/api/evaluator/access', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async getEvaluatorSession(sessionId) {
+    return this.request(`/api/evaluator/sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  async saveEvaluatorOpinion(sessionId, exerciseId, opinion) {
+    return this.request(`/api/evaluator/sessions/${encodeURIComponent(sessionId)}/reviews/${encodeURIComponent(exerciseId)}`, {
+      method: 'PUT', body: JSON.stringify({ opinion }),
+    });
+  }
+
+  async saveEvaluatorBlockReview(sessionId, exerciseId, blockId, payload) {
+    return this.request(`/api/evaluator/sessions/${encodeURIComponent(sessionId)}/reviews/${encodeURIComponent(exerciseId)}/blocks/${encodeURIComponent(blockId)}`, {
+      method: 'PUT', body: JSON.stringify(payload),
+    });
+  }
+
+  async completeEvaluatorQuestion(sessionId, exerciseId) {
+    return this.request(`/api/evaluator/sessions/${encodeURIComponent(sessionId)}/reviews/${encodeURIComponent(exerciseId)}/complete`, { method: 'POST' });
+  }
+
   async requestForm(path, form) {
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: 'POST',
