@@ -68,10 +68,14 @@ Conexões devem usar X --> Y, com rótulos como X -- "Sim" --> Y quando necessá
 A última ação do bloco do loop DEVE se conectar de volta ao nó da condição principal para fechar o ciclo visual.
 
 CONTRATO DO JSON
-O JSON deve conter title, subject, prompt, referenceCode, mermaid, blocks e examples.
-Cada bloco deve conter id, mermaidNodeId, label, kind, rubric e hint.
+O JSON deve conter title, subject, prompt, referenceCode, mermaid, blocks, terminalExplanation e examples.
+Cada bloco deve conter id, mermaidNodeId, label, kind, rubric, hint e explanation.
 Todo nó de ação, decisão, entrada ou saída do Mermaid deve ter exatamente um bloco em blocks com mermaidNodeId correspondente.
 Somente os nós de Início e Fim podem ficar fora de blocks.
+Todo bloco Mermaid que não seja Início ou Fim deve ter uma explanation canônica com summary, pythonSnippet, sourceLines e steps.
+summary deve ser não vazio. pythonSnippet deve ser um trecho literal, contínuo e não vazio de referenceCode. sourceLines deve ser uma lista ordenada e não vazia de linhas 1-indexadas que cubra exatamente pythonSnippet. steps deve conter de 2 a 5 strings não vazias.
+terminalExplanation é um campo do exercício, não de blocks, e deve conter summary, finalAnswer, sourceLines e steps. finalAnswer deve ser um trecho literal, contínuo e não vazio de referenceCode; sourceLines deve cobri-lo exatamente; steps deve conter de 2 a 4 strings não vazias.
+Não pode inventar código, variáveis, comportamento ou linhas de código-fonte. As explicações de entrada, saída, decisão e loop devem tratar o papel real do respectivo trecho no código-fonte. Para o terminal Fim, finalAnswer deve reproduzir todo o código do gabarito que produz a resposta final.
 __STRUCTURAL_RUBRIC_CONTRACT__
 """.replace("__STRUCTURAL_RUBRIC_CONTRACT__", STRUCTURAL_RUBRIC_CONTRACT).strip()
     user = {

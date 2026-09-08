@@ -151,6 +151,11 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
     if not mermaid_node_ids:
         raise GeneratedPayloadError("mermaid must contain nodes.")
     terminal_node_ids = extract_mermaid_terminal_node_ids(mermaid)
+    reference_code = clean_first_present(
+        data.get("referenceCode"),
+        data.get("reference_code"),
+        fallback_code,
+    )
 
     blocks = data.get("blocks")
     if not isinstance(blocks, list) or not blocks:
@@ -183,10 +188,26 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
                 "kind": clean_required(block.get("kind"), "block kind"),
                 "rubric": rubric,
                 "hint": clean_required(block.get("hint"), "block hint"),
+                "explanation": normalize_canonical_explanation(
+                    block.get("explanation"),
+                    reference_code,
+                    "pythonSnippet",
+                    2,
+                    5,
+                    "block explanation",
+                ),
             }
         )
 
     validate_block_reference_order(normalized_blocks)
+    terminal_explanation = normalize_canonical_explanation(
+        data.get("terminalExplanation"),
+        reference_code,
+        "finalAnswer",
+        2,
+        4,
+        "terminalExplanation",
+    )
 
     raw_examples = data.get("examples", [])
     if not isinstance(raw_examples, list):
@@ -211,9 +232,10 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
         "title": clean_first_present(data.get("title"), "Exercício sem título"),
         "subject": clean_first_present(data.get("subject"), "Sem assunto"),
         "prompt": clean_first_present(data.get("prompt"), fallback_prompt),
-        "referenceCode": clean_first_present(data.get("referenceCode"), data.get("reference_code"), fallback_code),
+        "referenceCode": reference_code,
         "mermaid": mermaid,
         "blocks": normalized_blocks,
+        "terminalExplanation": terminal_explanation,
         "examples": examples,
     }
 
@@ -255,6 +277,76 @@ def clean_required(value, label):
     if not cleaned:
         raise GeneratedPayloadError(f"{label} is required.")
     return cleaned
+
+
+def normalize_canonical_explanation(
+    explanation,
+    reference_code,
+    snippet_field,
+    minimum_steps,
+    maximum_steps,
+    label,
+):
+    if not isinstance(explanation, dict):
+        raise GeneratedPayloadError(f"{label} must be an object.")
+
+    summary = clean_explanation_text(explanation.get("summary"), f"{label}.summary")
+    snippet = clean_explanation_text(explanation.get(snippet_field), f"{label}.{snippet_field}")
+    source_lines = normalize_explanation_source_lines(
+        explanation.get("sourceLines"),
+        f"{label}.sourceLines",
+    )
+    steps = normalize_explanation_steps(
+        explanation.get("steps"),
+        minimum_steps,
+        maximum_steps,
+        f"{label}.steps",
+    )
+    if not source_lines_cover_snippet(reference_code, snippet, source_lines):
+        raise GeneratedPayloadError(
+            f"{label}.{snippet_field} must be a literal substring of referenceCode covered by sourceLines."
+        )
+
+    return {
+        "summary": summary,
+        snippet_field: snippet,
+        "sourceLines": source_lines,
+        "steps": steps,
+    }
+
+
+def clean_explanation_text(value, label):
+    if not isinstance(value, str) or not value.strip():
+        raise GeneratedPayloadError(f"{label} must be a non-empty string.")
+    return value.strip()
+
+
+def normalize_explanation_source_lines(source_lines, label):
+    if not isinstance(source_lines, list) or not source_lines:
+        raise GeneratedPayloadError(f"{label} must be a non-empty list.")
+    if any(not isinstance(line, int) or isinstance(line, bool) or line < 1 for line in source_lines):
+        raise GeneratedPayloadError(f"{label} must contain positive integer line numbers.")
+    if source_lines != sorted(set(source_lines)):
+        raise GeneratedPayloadError(f"{label} must be ordered without duplicates.")
+    return source_lines
+
+
+def normalize_explanation_steps(steps, minimum, maximum, label):
+    if not isinstance(steps, list) or not minimum <= len(steps) <= maximum:
+        raise GeneratedPayloadError(f"{label} must contain between {minimum} and {maximum} steps.")
+    return [clean_explanation_text(step, f"{label}[{index}]") for index, step in enumerate(steps)]
+
+
+def source_lines_cover_snippet(reference_code, snippet, source_lines):
+    start = reference_code.find(snippet)
+    while start != -1:
+        end = start + len(snippet)
+        first_line = reference_code.count("\n", 0, start) + 1
+        last_line = reference_code.count("\n", 0, end - 1) + 1
+        if source_lines == list(range(first_line, last_line + 1)):
+            return True
+        start = reference_code.find(snippet, start + 1)
+    return False
 
 
 def normalize_rubric(rubric):

@@ -46,6 +46,24 @@ def test_generation_messages_include_prompt_and_reference_code():
     assert "blocks" in combined
 
 
+def test_generation_messages_require_canonical_explanations_from_reference_code():
+    messages = build_exercise_generation_messages(
+        prompt="Leia um número e mostre o dobro.",
+        reference_code="n = int(input())\nprint(n * 2)",
+        subject="Entrada e saída",
+        examples=[],
+    )
+
+    system_prompt = messages[0]["content"]
+
+    assert "terminalExplanation" in system_prompt
+    assert "pythonSnippet" in system_prompt
+    assert "finalAnswer" in system_prompt
+    assert "sourceLines" in system_prompt
+    assert "literal, contínuo e não vazio" in system_prompt
+    assert "não pode inventar código, variáveis, comportamento ou linhas" in system_prompt.lower()
+
+
 def test_generation_prompt_keeps_flow_explain_mermaid_rules():
     messages = build_exercise_generation_messages(
         prompt="Some números pares.",

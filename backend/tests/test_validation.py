@@ -22,8 +22,26 @@ def valid_payload():
                 "kind": "input",
                 "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
                 "hint": "Leia o valor antes de calcular.",
+                "explanation": {
+                    "summary": "Lê o número que será usado no cálculo.",
+                    "pythonSnippet": "n = int(input())",
+                    "sourceLines": [1],
+                    "steps": [
+                        "Solicita um valor ao usuário.",
+                        "Converte o valor para número inteiro.",
+                    ],
+                },
             }
         ],
+        "terminalExplanation": {
+            "summary": "Exibe o resultado final calculado.",
+            "finalAnswer": "print(n * 2)",
+            "sourceLines": [2],
+            "steps": [
+                "Calcula o dobro do número lido.",
+                "Mostra o resultado para o usuário.",
+            ],
+        },
         "examples": [{"label": "Exemplo", "stdin": "5\n", "expected_stdout": "10\n"}],
     }
 
@@ -45,7 +63,35 @@ def test_normalize_generated_payload_keeps_valid_payload():
 
     assert normalized["title"] == "Dobro de um número"
     assert normalized["blocks"][0]["mermaidNodeId"] == "B"
+    assert normalized["blocks"][0]["explanation"]["pythonSnippet"] == "n = int(input())"
+    assert normalized["terminalExplanation"]["finalAnswer"] == "print(n * 2)"
     assert normalized["examples"][0]["expected_stdout"] == "10\n"
+
+
+def test_normalize_rejects_block_explanation_snippet_not_in_reference_code():
+    payload = valid_payload()
+    payload["blocks"][0]["explanation"]["pythonSnippet"] = "resultado = n * 2"
+
+    with pytest.raises(GeneratedPayloadError, match="pythonSnippet"):
+        normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+
+def test_normalize_keeps_valid_terminal_explanation():
+    normalized = normalize_generated_payload(
+        valid_payload(),
+        fallback_prompt="Prompt original",
+        fallback_code="print(1)",
+    )
+
+    assert normalized["terminalExplanation"] == {
+        "summary": "Exibe o resultado final calculado.",
+        "finalAnswer": "print(n * 2)",
+        "sourceLines": [2],
+        "steps": [
+            "Calcula o dobro do número lido.",
+            "Mostra o resultado para o usuário.",
+        ],
+    }
 
 
 def test_normalize_generated_payload_coerces_input_and_output_nodes_to_parallelograms():
@@ -70,6 +116,15 @@ def test_normalize_generated_payload_coerces_input_and_output_nodes_to_parallelo
             "kind": "output",
             "rubric": {"allOf": [{"type": "call", "name": "print"}], "anyOf": []},
             "hint": "Mostre o resultado no fim.",
+            "explanation": {
+                "summary": "Exibe o dobro calculado.",
+                "pythonSnippet": "print(n * 2)",
+                "sourceLines": [2],
+                "steps": [
+                    "Calcula o dobro do número.",
+                    "Mostra o valor final.",
+                ],
+            },
         }
     )
 
@@ -136,6 +191,10 @@ def test_normalize_uses_fallbacks_for_whitespace_only_top_level_fields():
     payload["subject"] = "\n\t"
     payload["prompt"] = "   "
     payload["referenceCode"] = "\n  "
+    payload["blocks"][0]["explanation"]["pythonSnippet"] = "print(1)"
+    payload["blocks"][0]["explanation"]["sourceLines"] = [1]
+    payload["terminalExplanation"]["finalAnswer"] = "print(1)"
+    payload["terminalExplanation"]["sourceLines"] = [1]
 
     normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
 
@@ -239,6 +298,15 @@ def test_normalize_rejects_rubric_reference_declared_later_or_never_declared():
                 "anyOf": [],
             },
             "hint": "Repita a leitura.",
+            "explanation": {
+                "summary": "Repete a operação enquanto a condição for verdadeira.",
+                "pythonSnippet": "n = int(input())",
+                "sourceLines": [1],
+                "steps": [
+                    "Verifica a condição do ciclo.",
+                    "Repete as instruções necessárias.",
+                ],
+            },
         }
     )
     payload["blocks"][0]["rubric"] = {
