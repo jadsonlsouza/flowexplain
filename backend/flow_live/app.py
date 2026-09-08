@@ -1,9 +1,11 @@
 import ast
+import csv
+import io
 import json
 import os
 from pathlib import Path
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_file
 
 try:
     from .ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
@@ -233,6 +235,181 @@ def create_app(test_config=None):
         except GeneratedPayloadError as exc:
             return jsonify({"error": str(exc)}), 422
         return jsonify({"exercise": store.get_exercise(exercise_id)}), 201
+
+    @app.post("/api/evaluator/imports")
+    def import_evaluator_exercises():
+        uploaded = request.files.get("file")
+        if uploaded is None:
+            return jsonify({"error": "file is required."}), 400
+        try:
+            source = uploaded.read().decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return jsonify({"error": "file must be UTF-8 CSV."}), 400
+
+        reader = csv.DictReader(io.StringIO(source))
+        columns = reader.fieldnames or []
+        column_names = set(columns)
+        if len(column_names) != len(columns) or column_names not in (
+            {"enunciado", "codigo"},
+            {"enunciado", "codigo", "assunto"},
+        ):
+            return jsonify({"error": "CSV columns must be enunciado, codigo, and optional assunto."}), 400
+
+        rows = []
+        for source_row, row in enumerate(reader, start=1):
+            if not any(clean(value) for value in row.values()):
+                continue
+            prompt = clean(row.get("enunciado"))
+            reference_code = clean(row.get("codigo"))
+            subject = clean(row.get("assunto")) or "Sem assunto"
+            missing = require_fields(
+                {"prompt": prompt, "referenceCode": reference_code},
+                ["prompt", "referenceCode"],
+            )
+            if missing:
+                rows.append({"row": source_row, "error": ", ".join(missing)})
+                continue
+            try:
+                generated = generator.generate_exercise(prompt, reference_code, subject, [])
+                normalized = normalize_generated_payload(
+                    generated,
+                    fallback_prompt=prompt,
+                    fallback_code=reference_code,
+                )
+                exercise_id = store.create_draft(normalized)
+                exercise = store.get_exercise(exercise_id)
+                rows.append(
+                    {
+                        "row": source_row,
+                        "title": exercise["title"],
+                        "exercise": exercise,
+                    }
+                )
+            except MissingAIConfiguration as exc:
+                rows.append({"row": source_row, "error": str(exc)})
+            except json.JSONDecodeError:
+                rows.append({"row": source_row, "error": "AI response was not valid JSON."})
+            except GeneratedPayloadError as exc:
+                rows.append({"row": source_row, "error": str(exc)})
+
+        created = sum("exercise" in row for row in rows)
+        return jsonify(
+            {
+                "total": len(rows),
+                "created": created,
+                "failed": len(rows) - created,
+                "rows": rows,
+            }
+        )
+
+    @app.get("/api/evaluator/exercises")
+    def list_evaluator_exercises():
+        return jsonify({"exercises": store.list_evaluator_exercises()})
+
+    @app.get("/api/evaluator/batches")
+    def list_evaluator_batches():
+        return jsonify({"batches": store.list_evaluator_batches()})
+
+    @app.post("/api/evaluator/batches")
+    def create_evaluator_batch():
+        payload = request.get_json(silent=True) or {}
+        try:
+            batch = store.create_evaluator_batch(payload.get("name"), payload.get("exerciseIds"))
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"batch": batch}), 201
+
+    @app.post("/api/evaluator/access")
+    def open_evaluator_access():
+        payload = request.get_json(silent=True) or {}
+        try:
+            session = store.open_evaluator_session(
+                payload.get("accessCode"), payload.get("reviewerName")
+            )
+            progress = store.get_evaluator_session_progress(session["id"])
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"session": session, "progress": progress})
+
+    @app.get("/api/evaluator/sessions/<session_id>")
+    def get_evaluator_session(session_id):
+        try:
+            progress = store.get_evaluator_session_progress(session_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        return jsonify({"progress": progress})
+
+    @app.put("/api/evaluator/sessions/<session_id>/reviews/<exercise_id>")
+    def save_evaluator_general_review(session_id, exercise_id):
+        payload = request.get_json(silent=True) or {}
+        try:
+            review = store.save_evaluator_general_review(
+                session_id, exercise_id, payload.get("opinion")
+            )
+            progress = store.get_evaluator_session_progress(session_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"review": review, "progress": progress})
+
+    @app.put(
+        "/api/evaluator/sessions/<session_id>/reviews/<exercise_id>/blocks/<block_id>"
+    )
+    def save_evaluator_block_review(session_id, exercise_id, block_id):
+        payload = request.get_json(silent=True) or {}
+        if not isinstance(payload.get("isCorrect"), bool) or not isinstance(
+            payload.get("observation"), str
+        ):
+            return jsonify({"error": "isCorrect must be a bool and observation must be a string."}), 400
+        try:
+            review = store.save_evaluator_block_review(
+                session_id,
+                exercise_id,
+                block_id,
+                payload["isCorrect"],
+                payload["observation"],
+            )
+            progress = store.get_evaluator_session_progress(session_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"review": review, "progress": progress})
+
+    @app.post("/api/evaluator/sessions/<session_id>/reviews/<exercise_id>/complete")
+    def complete_evaluator_review(session_id, exercise_id):
+        try:
+            progress = store.complete_evaluator_question(session_id, exercise_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 422
+        return jsonify({"progress": progress})
+
+    @app.get("/api/evaluator/batches/<batch_id>/export.csv")
+    def export_evaluator_batch(batch_id):
+        try:
+            rows = store.export_evaluator_batch(batch_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+
+        output = io.StringIO(newline="")
+        if rows:
+            writer = csv.DictWriter(output, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        data = io.BytesIO(output.getvalue().encode("utf-8-sig"))
+        return send_file(
+            data,
+            mimetype="text/csv",
+            as_attachment=True,
+            download_name=f"evaluator-batch-{batch_id}.csv",
+        )
 
     @app.put("/api/exercises/<exercise_id>")
     def update_draft_exercise(exercise_id):

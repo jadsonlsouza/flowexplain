@@ -1,4 +1,7 @@
+import csv
+import io
 import json
+import sqlite3
 
 import pytest
 
@@ -26,6 +29,18 @@ class FakeGenerator:
             ],
             "examples": examples,
         }
+
+
+class RowFailureGenerator(FakeGenerator):
+    def __init__(self):
+        self.calls = []
+
+    def generate_exercise(self, prompt, reference_code, subject, examples):
+        self.calls.append((prompt, reference_code, subject, examples))
+        if prompt == "Falha":
+            raise json.JSONDecodeError("Expecting value", "not-json", 0)
+        generated = super().generate_exercise(prompt, reference_code, subject, examples)
+        return {**generated, "title": prompt}
 
 
 def canonical_exercise_fixture():
@@ -1323,3 +1338,327 @@ def test_student_flow_endpoint_rejects_invalid_generated_payload(tmp_path, assis
     )
 
     assert response.status_code == 422
+
+
+def test_evaluator_csv_import_isolates_failed_rows_and_persists_later_drafts(tmp_path):
+    generator = RowFailureGenerator()
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": generator,
+            "ASSISTANT": None,
+        }
+    )
+    evaluator_client = app.test_client()
+    csv_bytes = (
+        "enunciado,codigo,assunto\n"
+        '"Primeira","print(1)","Saída"\n'
+        '"Falha","print(2)","Saída"\n'
+        '"Terceira","print(3)","Laços"\n'
+    ).encode("utf-8")
+
+    response = evaluator_client.post(
+        "/api/evaluator/imports",
+        data={"file": (io.BytesIO(csv_bytes), "questions.csv")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    result = response.get_json()
+    assert {key: result[key] for key in ("total", "created", "failed")} == {
+        "total": 3,
+        "created": 2,
+        "failed": 1,
+    }
+    assert [(row["row"], row.get("title"), row.get("error")) for row in result["rows"]] == [
+        (1, "Primeira", None),
+        (2, None, "AI response was not valid JSON."),
+        (3, "Terceira", None),
+    ]
+    assert [call[0] for call in generator.calls] == ["Primeira", "Falha", "Terceira"]
+    created = [result["rows"][index]["exercise"] for index in (0, 2)]
+    assert [exercise["status"] for exercise in created] == ["draft", "draft"]
+    assert [exercise["subject"]["name"] for exercise in created] == ["Saída", "Laços"]
+
+
+def test_evaluator_csv_import_rejects_non_exact_columns(client):
+    response = client.post(
+        "/api/evaluator/imports",
+        data={
+            "file": (
+                io.BytesIO(b"enunciado,codigo,extra\nQuestao,print(1),invalida\n"),
+                "questions.csv",
+            )
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 400
+    assert "columns" in response.get_json()["error"].lower()
+
+
+def test_evaluator_csv_import_accepts_exact_columns_in_any_order(client):
+    response = client.post(
+        "/api/evaluator/imports",
+        data={
+            "file": (
+                io.BytesIO(
+                    "assunto,codigo,enunciado\nSaída,print(1),Questão\n".encode("utf-8")
+                ),
+                "questions.csv",
+            )
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["created"] == 1
+    assert response.get_json()["rows"][0]["exercise"]["subject"]["name"] == "Saída"
+
+
+def test_evaluator_lists_exercises_and_creates_and_lists_batch(client):
+    exercise_id = create_approved_exercise(client)
+
+    exercises = client.get("/api/evaluator/exercises")
+    created = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Lote piloto", "exerciseIds": [exercise_id]},
+    )
+    batches = client.get("/api/evaluator/batches")
+
+    assert exercises.status_code == 200
+    assert exercises.get_json()["exercises"][0]["id"] == exercise_id
+    assert created.status_code == 201
+    assert created.get_json()["batch"]["exerciseCount"] == 1
+    assert batches.get_json()["batches"] == [created.get_json()["batch"]]
+
+
+def test_evaluator_access_resumes_name_and_progress_from_legacy_snapshot(client):
+    store = client.application.extensions["exercise_store"]
+    exercise_id = store.create_draft(legacy_sales_payload())
+    store.approve_exercise(exercise_id)
+    batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Legado", "exerciseIds": [exercise_id]},
+    ).get_json()["batch"]
+
+    with store.connect() as conn:
+        conn.execute(
+            "update exercises set title = 'Título alterado' where id = ?",
+            (exercise_id,),
+        )
+        conn.execute(
+            "update flow_blocks set label = 'Bloco alterado' where exercise_id = ? and id = 'read'",
+            (exercise_id,),
+        )
+
+    opened = client.post(
+        "/api/evaluator/access",
+        json={"accessCode": batch["accessCode"].lower(), "reviewerName": "  Ana Silva  "},
+    )
+    resumed = client.post(
+        "/api/evaluator/access",
+        json={"accessCode": batch["accessCode"], "reviewerName": "Ana   Silva"},
+    )
+    progress = client.get(f"/api/evaluator/sessions/{opened.get_json()['session']['id']}")
+
+    assert opened.status_code == 200
+    assert resumed.get_json()["session"] == opened.get_json()["session"]
+    assert resumed.get_json()["progress"] == opened.get_json()["progress"]
+    assert progress.status_code == 200
+    assert progress.get_json()["progress"]["questions"][0]["title"] == "Arrecadacao de vendas"
+    assert progress.get_json()["progress"]["questions"][0]["blocks"][0]["label"] == "Ler valor"
+
+
+def test_create_app_migrates_a_legacy_draft_for_evaluator_selection(tmp_path):
+    database_path = tmp_path / "legacy.sqlite"
+    payload = FakeGenerator().generate_exercise("Questão legada", "print(1)", "Saída", [])
+    with sqlite3.connect(database_path) as conn:
+        conn.executescript(
+            """
+            create table subjects (
+                id text primary key, name text not null unique, created_at text not null
+            );
+            create table exercises (
+                id text primary key, subject_id text not null, status text not null,
+                title text not null, prompt text not null, reference_code text not null,
+                mermaid text not null, generation_payload_json text not null,
+                created_at text not null, updated_at text not null, approved_at text
+            );
+            create table flow_blocks (
+                id text not null, exercise_id text not null, mermaid_node_id text not null,
+                label text not null, kind text not null, sort_order integer not null,
+                rubric_json text not null, hint text not null,
+                primary key (exercise_id, id)
+            );
+            """
+        )
+        conn.execute(
+            "insert into subjects values (?, ?, ?)",
+            ("legacy-subject", "Saída", "2026-09-07T12:00:00+00:00"),
+        )
+        conn.execute(
+            "insert into exercises values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "legacy-exercise",
+                "legacy-subject",
+                "draft",
+                payload["title"],
+                payload["prompt"],
+                payload["referenceCode"],
+                payload["mermaid"],
+                json.dumps(payload, ensure_ascii=False),
+                "2026-09-07T12:00:00+00:00",
+                "2026-09-07T12:00:00+00:00",
+                None,
+            ),
+        )
+        block = payload["blocks"][0]
+        conn.execute(
+            "insert into flow_blocks values (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                block["id"],
+                "legacy-exercise",
+                block["mermaidNodeId"],
+                block["label"],
+                block["kind"],
+                0,
+                json.dumps(block["rubric"], ensure_ascii=False),
+                block["hint"],
+            ),
+        )
+
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(database_path),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": None,
+        }
+    )
+    legacy_client = app.test_client()
+
+    draft = legacy_client.get("/api/exercises/legacy-exercise")
+    approved = legacy_client.post("/api/exercises/legacy-exercise/approve")
+    selectable = legacy_client.get("/api/evaluator/exercises")
+
+    assert draft.status_code == 200
+    assert "explanation" not in draft.get_json()["exercise"]["blocks"][0]
+    assert approved.status_code == 200
+    assert selectable.get_json()["exercises"][0]["canonicalExplanationAvailable"] is False
+
+
+def test_evaluator_autosaves_general_and_block_reviews(client):
+    exercise_id = create_approved_exercise(client)
+    batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Lote", "exerciseIds": [exercise_id]},
+    ).get_json()["batch"]
+    session = client.post(
+        "/api/evaluator/access",
+        json={"accessCode": batch["accessCode"], "reviewerName": "Ana"},
+    ).get_json()["session"]
+
+    opinion = client.put(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}",
+        json={"opinion": "Clara, mas curta."},
+    )
+    block = client.put(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}/blocks/read",
+        json={"isCorrect": True, "observation": "OK, sem ressalvas."},
+    )
+    invalid_block = client.put(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}/blocks/read",
+        json={"isCorrect": 1, "observation": "Não é bool."},
+    )
+    completed = client.post(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}/complete"
+    )
+
+    assert opinion.status_code == 200
+    assert opinion.get_json()["review"]["opinion"] == "Clara, mas curta."
+    assert block.status_code == 200
+    assert block.get_json()["review"]["isCorrect"] is True
+    assert block.get_json()["progress"]["questions"][0]["blockReviews"][0]["observation"] == (
+        "OK, sem ressalvas."
+    )
+    assert invalid_block.status_code == 400
+    assert completed.status_code == 200
+    assert completed.get_json()["progress"]["session"]["status"] == "completed"
+
+
+def test_evaluator_completion_returns_422_until_every_block_is_reviewed(client):
+    exercise_id = create_approved_exercise(client)
+    batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Lote", "exerciseIds": [exercise_id]},
+    ).get_json()["batch"]
+    session = client.post(
+        "/api/evaluator/access",
+        json={"accessCode": batch["accessCode"], "reviewerName": "Ana"},
+    ).get_json()["session"]
+
+    response = client.post(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}/complete"
+    )
+
+    assert response.status_code == 422
+    assert "every snapshot block" in response.get_json()["error"]
+
+
+def test_evaluator_csv_export_includes_two_names_unanswered_rows_and_quoted_text(client):
+    exercise_id = create_approved_exercise(client)
+    batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Lote, setembro", "exerciseIds": [exercise_id]},
+    ).get_json()["batch"]
+    sessions = {}
+    for reviewer_name in ("Ana", "Bruno"):
+        sessions[reviewer_name] = client.post(
+            "/api/evaluator/access",
+            json={"accessCode": batch["accessCode"], "reviewerName": reviewer_name},
+        ).get_json()["session"]
+    client.put(
+        f"/api/evaluator/sessions/{sessions['Ana']['id']}/reviews/{exercise_id}",
+        json={"opinion": "Bom, com detalhe\nem outra linha."},
+    )
+    client.put(
+        f"/api/evaluator/sessions/{sessions['Ana']['id']}/reviews/{exercise_id}/blocks/read",
+        json={"isCorrect": True, "observation": "Certo, mesmo\ncom quebra."},
+    )
+
+    response = client.get(f"/api/evaluator/batches/{batch['id']}/export.csv")
+    decoded = response.data.decode("utf-8-sig")
+    rows = list(csv.DictReader(io.StringIO(decoded)))
+
+    assert response.status_code == 200
+    assert response.data.startswith(b"\xef\xbb\xbf")
+    assert response.mimetype == "text/csv"
+    assert "attachment" in response.headers["Content-Disposition"]
+    assert {row["reviewerName"] for row in rows} == {"Ana", "Bruno"}
+    ana = next(row for row in rows if row["reviewerName"] == "Ana")
+    bruno = next(row for row in rows if row["reviewerName"] == "Bruno")
+    assert ana["batchName"] == "Lote, setembro"
+    assert ana["observation"] == "Certo, mesmo\ncom quebra."
+    assert ana["generalOpinion"] == "Bom, com detalhe\nem outra linha."
+    assert bruno["decision"] == ""
+    assert bruno["observation"] == ""
+
+
+def test_evaluator_api_maps_validation_and_missing_resources(client):
+    invalid_batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "", "exerciseIds": []},
+    )
+    invalid_code = client.post(
+        "/api/evaluator/access",
+        json={"accessCode": "missing", "reviewerName": "Ana"},
+    )
+    missing_progress = client.get("/api/evaluator/sessions/missing")
+    missing_export = client.get("/api/evaluator/batches/missing/export.csv")
+
+    assert invalid_batch.status_code == 400
+    assert invalid_code.status_code == 404
+    assert missing_progress.status_code == 404
+    assert missing_export.status_code == 404
