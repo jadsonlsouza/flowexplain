@@ -222,15 +222,16 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
     terminal_explanation = None
     if has_canonical_explanations:
         validate_canonical_block_coverage(mermaid_node_ids, terminal_node_ids, normalized_blocks)
+        final_answer, source_lines = extract_terminal_final_answer(reference_code)
+        raw_terminal_explanation = data.get("terminalExplanation") or {}
         terminal_explanation = normalize_canonical_explanation(
-            data.get("terminalExplanation"),
+            {**raw_terminal_explanation, "finalAnswer": final_answer, "sourceLines": source_lines},
             reference_code,
             "finalAnswer",
             2,
             4,
             "terminalExplanation",
         )
-        validate_terminal_final_answer(reference_code, terminal_explanation["finalAnswer"])
 
     raw_examples = data.get("examples", [])
     if not isinstance(raw_examples, list):
@@ -383,34 +384,22 @@ def validate_canonical_block_coverage(mermaid_node_ids, terminal_node_ids, block
         )
 
 
-def validate_terminal_final_answer(reference_code, final_answer):
+def extract_terminal_final_answer(reference_code):
     try:
         tree = ast.parse(reference_code)
     except SyntaxError as error:
-        raise GeneratedPayloadError(
-            "terminalExplanation.finalAnswer requires valid referenceCode."
-        ) from error
-
+        raise GeneratedPayloadError("terminalExplanation requires valid referenceCode.") from error
     trailing_outputs = []
     for statement in reversed(tree.body):
         if not is_print_statement(statement):
             break
         trailing_outputs.append(statement)
     if not trailing_outputs:
-        raise GeneratedPayloadError(
-            "terminalExplanation.finalAnswer requires a final response-producing print statement."
-        )
-
-    final_output_source = extract_source_sequence(
-        reference_code,
-        trailing_outputs[-1],
-        trailing_outputs[0],
-    )
-    if final_answer != final_output_source:
-        raise GeneratedPayloadError(
-            "terminalExplanation.finalAnswer must reproduce the complete final response-producing source block."
-        )
-
+        raise GeneratedPayloadError("terminalExplanation requires a final response-producing print statement.")
+    answer = extract_source_sequence(reference_code, trailing_outputs[-1], trailing_outputs[0])
+    start = reference_code.find(answer)
+    first = reference_code.count("\n", 0, start) + 1
+    return answer, list(range(first, first + answer.count("\n") + 1))
 
 def is_print_statement(statement):
     return (

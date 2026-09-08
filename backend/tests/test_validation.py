@@ -128,15 +128,15 @@ def test_normalize_keeps_valid_terminal_explanation():
     }
 
 
-def test_normalize_rejects_terminal_answer_that_omits_the_final_output_statement():
+def test_normalize_derives_terminal_answer_when_ai_omits_the_final_output_statement():
     payload = valid_payload()
     payload["terminalExplanation"]["finalAnswer"] = "n * 2"
 
-    with pytest.raises(GeneratedPayloadError, match="terminalExplanation.finalAnswer"):
-        normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+    assert normalized["terminalExplanation"]["finalAnswer"] == "print(n * 2)"
 
 
-def test_normalize_requires_the_complete_trailing_output_sequence_for_terminal_answer():
+def test_normalize_derives_the_complete_trailing_output_sequence_for_terminal_answer():
     payload = valid_payload()
     payload["referenceCode"] = "n = int(input())\nprint('Total: ', end='')\nprint(n * 2)"
     for block in payload["blocks"][1:]:
@@ -144,8 +144,8 @@ def test_normalize_requires_the_complete_trailing_output_sequence_for_terminal_a
     payload["terminalExplanation"]["finalAnswer"] = "print(n * 2)"
     payload["terminalExplanation"]["sourceLines"] = [3]
 
-    with pytest.raises(GeneratedPayloadError, match="terminalExplanation.finalAnswer"):
-        normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+    assert normalized["terminalExplanation"]["finalAnswer"] == "print('Total: ', end='')\nprint(n * 2)"
 
 
 def test_normalize_rejects_canonical_payload_missing_a_nonterminal_mermaid_node():

@@ -58,7 +58,7 @@ def test_generation_messages_require_canonical_explanations_from_reference_code(
 
     assert "terminalExplanation" in system_prompt
     assert "pythonSnippet" in system_prompt
-    assert "finalAnswer" in system_prompt
+    assert "extrai a resposta final diretamente do gabarito" in system_prompt
     assert "sourceLines" in system_prompt
     assert "literal, contínuo e não vazio" in system_prompt
     assert "não pode inventar código, variáveis, comportamento ou linhas" in system_prompt.lower()

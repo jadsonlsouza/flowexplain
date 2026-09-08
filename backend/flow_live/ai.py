@@ -74,8 +74,8 @@ Todo nó de ação, decisão, entrada ou saída do Mermaid deve ter exatamente u
 Somente os nós de Início e Fim podem ficar fora de blocks.
 Todo bloco Mermaid que não seja Início ou Fim deve ter uma explanation canônica com summary, pythonSnippet, sourceLines e steps.
 summary deve ser não vazio. pythonSnippet deve ser um trecho literal, contínuo e não vazio de referenceCode. sourceLines deve ser uma lista ordenada e não vazia de linhas 1-indexadas que cubra exatamente pythonSnippet. steps deve conter de 2 a 5 strings não vazias.
-terminalExplanation é um campo do exercício, não de blocks, e deve conter summary, finalAnswer, sourceLines e steps. finalAnswer deve ser um trecho literal, contínuo e não vazio de referenceCode; sourceLines deve cobri-lo exatamente; steps deve conter de 2 a 4 strings não vazias.
-Não pode inventar código, variáveis, comportamento ou linhas de código-fonte. As explicações de entrada, saída, decisão e loop devem tratar o papel real do respectivo trecho no código-fonte. Para o terminal Fim, finalAnswer deve reproduzir todo o código do gabarito que produz a resposta final.
+terminalExplanation é um campo do exercício, não de blocks, e deve conter apenas summary e steps. steps deve conter de 2 a 4 strings não vazias.
+Não pode inventar código, variáveis, comportamento ou linhas de código-fonte. As explicações de entrada, saída, decisão e loop devem tratar o papel real do respectivo trecho no código-fonte. Para o terminal Fim, explique apenas o encerramento; o sistema extrai a resposta final diretamente do gabarito.
 __STRUCTURAL_RUBRIC_CONTRACT__
 """.replace("__STRUCTURAL_RUBRIC_CONTRACT__", STRUCTURAL_RUBRIC_CONTRACT).strip()
     user = {
