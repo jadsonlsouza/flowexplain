@@ -1603,6 +1603,41 @@ def test_evaluator_autosaves_general_and_block_reviews(client):
     assert completed.get_json()["progress"]["session"]["status"] == "completed"
 
 
+def test_evaluator_uses_three_block_decisions_and_requires_general_opinion_to_complete(client):
+    exercise_id = create_approved_exercise(client)
+    batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Lote", "exerciseIds": [exercise_id]},
+    ).get_json()["batch"]
+    session = client.post(
+        "/api/evaluator/access",
+        json={"accessCode": batch["accessCode"], "reviewerName": "Ana"},
+    ).get_json()["session"]
+
+    partial = client.put(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}/blocks/read",
+        json={"decision": "partial", "observation": ""},
+    )
+    complete_without_opinion = client.post(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}/complete"
+    )
+    opinion = client.put(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}",
+        json={"opinion": "O fluxo representa corretamente a lógica geral."},
+    )
+    invalid = client.put(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}/blocks/read",
+        json={"decision": "uncertain", "observation": ""},
+    )
+
+    assert partial.status_code == 200
+    assert partial.get_json()["review"]["decision"] == "partial"
+    assert complete_without_opinion.status_code == 422
+    assert "general opinion" in complete_without_opinion.get_json()["error"].lower()
+    assert opinion.status_code == 200
+    assert invalid.status_code == 400
+
+
 def test_evaluator_completion_returns_422_until_every_block_is_reviewed(client):
     exercise_id = create_approved_exercise(client)
     batch = client.post(

@@ -397,16 +397,19 @@ def create_app(test_config=None):
     )
     def save_evaluator_block_review(session_id, exercise_id, block_id):
         payload = request.get_json(silent=True) or {}
-        if not isinstance(payload.get("isCorrect"), bool) or not isinstance(
+        decision = payload.get("decision")
+        if decision is None and isinstance(payload.get("isCorrect"), bool):
+            decision = "correct" if payload["isCorrect"] else "incorrect"
+        if decision not in {"correct", "partial", "incorrect"} or not isinstance(
             payload.get("observation"), str
         ):
-            return jsonify({"error": "isCorrect must be a bool and observation must be a string."}), 400
+            return jsonify({"error": "decision must be correct, partial, or incorrect and observation must be a string."}), 400
         try:
             review = store.save_evaluator_block_review(
                 session_id,
                 exercise_id,
                 block_id,
-                payload["isCorrect"],
+                decision,
                 payload["observation"],
             )
             progress = store.get_evaluator_session_progress(session_id)

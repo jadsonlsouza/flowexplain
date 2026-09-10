@@ -101,6 +101,7 @@ create table if not exists evaluator_block_reviews (
     exercise_id text not null,
     block_id text not null,
     is_correct integer not null check(is_correct in (0, 1)),
+    decision text not null default 'correct' check(decision in ('correct', 'partial', 'incorrect')),
     observation text not null,
     created_at text not null,
     updated_at text not null,
@@ -128,6 +129,14 @@ class ExerciseStore:
             conn.executescript(SCHEMA)
             ensure_column(conn, "exercises", "terminal_explanation_json", "text")
             ensure_column(conn, "flow_blocks", "explanation_json", "text")
+            ensure_column(conn, "evaluator_block_reviews", "decision", "text")
+            conn.execute(
+                """
+                update evaluator_block_reviews
+                   set decision = case is_correct when 1 then 'correct' else 'incorrect' end
+                 where decision is null
+                """
+            )
 
     def create_draft(self, payload):
         now = utc_now()
@@ -451,7 +460,7 @@ class ExerciseStore:
             ).fetchall()
             block_review_rows = conn.execute(
                 """
-                select exercise_id, block_id, is_correct, observation, updated_at
+                select exercise_id, block_id, is_correct, decision, observation, updated_at
                   from evaluator_block_reviews
                  where session_id = ?
                 """,
@@ -481,7 +490,8 @@ class ExerciseStore:
             question["blockReviews"] = [
                 {
                     "blockId": block["id"],
-                    "isCorrect": bool(saved_block_reviews[block["id"]]["is_correct"]),
+                    "decision": evaluator_decision(saved_block_reviews[block["id"]]),
+                    "isCorrect": evaluator_decision(saved_block_reviews[block["id"]]) == "correct",
                     "observation": saved_block_reviews[block["id"]]["observation"],
                     "updatedAt": saved_block_reviews[block["id"]]["updated_at"],
                 }
@@ -518,9 +528,11 @@ class ExerciseStore:
             )
         return {"exerciseId": exercise_id, "opinion": opinion, "updatedAt": now}
 
-    def save_evaluator_block_review(self, session_id, exercise_id, block_id, is_correct, observation):
-        if not isinstance(is_correct, bool):
-            raise ValueError("is_correct must be a bool.")
+    def save_evaluator_block_review(self, session_id, exercise_id, block_id, decision, observation):
+        if isinstance(decision, bool):
+            decision = "correct" if decision else "incorrect"
+        if decision not in {"correct", "partial", "incorrect"}:
+            raise ValueError("Decision must be correct, partial, or incorrect.")
         if not isinstance(observation, str):
             raise ValueError("Observation must be a string.")
         now = utc_now()
@@ -531,19 +543,21 @@ class ExerciseStore:
             conn.execute(
                 """
                 insert into evaluator_block_reviews (
-                    session_id, exercise_id, block_id, is_correct, observation, created_at, updated_at
-                ) values (?, ?, ?, ?, ?, ?, ?)
+                    session_id, exercise_id, block_id, is_correct, decision, observation, created_at, updated_at
+                ) values (?, ?, ?, ?, ?, ?, ?, ?)
                 on conflict(session_id, exercise_id, block_id) do update set
                     is_correct = excluded.is_correct,
+                    decision = excluded.decision,
                     observation = excluded.observation,
                     updated_at = excluded.updated_at
                 """,
-                (session_id, exercise_id, block_id, int(is_correct), observation, now, now),
+                (session_id, exercise_id, block_id, int(decision == "correct"), decision, observation, now, now),
             )
         return {
             "exerciseId": exercise_id,
             "blockId": block_id,
-            "isCorrect": is_correct,
+            "decision": decision,
+            "isCorrect": decision == "correct",
             "observation": observation,
             "updatedAt": now,
         }
@@ -565,16 +579,22 @@ class ExerciseStore:
             required_block_ids = {block["id"] for block in snapshot["blocks"]}
             if not required_block_ids.issubset(saved_block_ids):
                 raise ValueError("Cannot complete question until every snapshot block has a saved block decision.")
+            general_review = conn.execute(
+                """
+                select opinion from evaluator_reviews
+                 where session_id = ? and exercise_id = ?
+                """,
+                (session_id, exercise_id),
+            ).fetchone()
+            if general_review is None or not general_review["opinion"].strip():
+                raise ValueError("A general opinion is required before completing the question.")
             conn.execute(
                 """
-                insert into evaluator_reviews (
-                    session_id, exercise_id, opinion, completed_at, created_at, updated_at
-                ) values (?, ?, '', ?, ?, ?)
-                on conflict(session_id, exercise_id) do update set
-                    completed_at = excluded.completed_at,
-                    updated_at = excluded.updated_at
+                update evaluator_reviews
+                   set completed_at = ?, updated_at = ?
+                 where session_id = ? and exercise_id = ?
                 """,
-                (session_id, exercise_id, now, now, now),
+                (now, now, session_id, exercise_id),
             )
 
         progress = self.get_evaluator_session_progress(session_id)
@@ -623,7 +643,7 @@ class ExerciseStore:
             ).fetchall()
             block_reviews = conn.execute(
                 """
-                select session_id, exercise_id, block_id, is_correct, observation, updated_at
+                select session_id, exercise_id, block_id, is_correct, decision, observation, updated_at
                   from evaluator_block_reviews
                  where session_id in (select id from evaluator_sessions where batch_id = ?)
                 """,
@@ -666,7 +686,7 @@ class ExerciseStore:
                                 terminal_explanation.get("sourceLines")
                             ),
                             "terminalExplanationSteps": serialize_json_field(terminal_explanation.get("steps")),
-                            "decision": bool(block_review["is_correct"]) if block_review else None,
+                            "decision": evaluator_decision(block_review) if block_review else None,
                             "observation": block_review["observation"] if block_review else None,
                             "generalOpinion": general_review["opinion"] if general_review else None,
                             "generalReviewUpdatedAt": general_review["updated_at"] if general_review else None,
@@ -859,6 +879,13 @@ def ensure_column(conn, table_name, column_name, column_definition):
     columns = {row["name"] for row in conn.execute(f"pragma table_info({table_name})")}
     if column_name not in columns:
         conn.execute(f"alter table {table_name} add column {column_name} {column_definition}")
+
+
+def evaluator_decision(row):
+    decision = row["decision"] if "decision" in row.keys() else None
+    if decision in {"correct", "partial", "incorrect"}:
+        return decision
+    return "correct" if row["is_correct"] else "incorrect"
 
 
 def clean_evaluator_name(value, label):

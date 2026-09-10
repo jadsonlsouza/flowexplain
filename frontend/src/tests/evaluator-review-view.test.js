@@ -1,0 +1,77 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { describe, expect, it, vi } from 'vitest';
+import EvaluatorReviewView from '../views/EvaluatorReviewView.vue';
+
+const progress = {
+  firstUncompletedQuestionId: 'question-1',
+  questions: [{
+    id: 'question-1',
+    title: 'Somar valores',
+    prompt: 'Leia os valores e some.',
+    referenceCode: 'total = 0\nprint(total)',
+    mermaid: 'flowchart TD\nA[Início] --> B[Fim]',
+    generalReview: null,
+    blockReviews: [],
+    blocks: [{
+      id: 'sum',
+      mermaidNodeId: 'B',
+      label: 'Somar valores',
+      explanation: {
+        summary: 'Atualiza o total.',
+        pythonSnippet: 'total += valor',
+        steps: ['Usa o valor atual.', 'Acumula no total.'],
+      },
+    }],
+  }],
+};
+
+function mountView() {
+  const api = {
+    saveEvaluatorOpinion: vi.fn(async () => ({ progress })),
+    saveEvaluatorBlockReview: vi.fn(async () => ({ progress })),
+    completeEvaluatorQuestion: vi.fn(async () => ({ progress: { ...progress, nextQuestionId: null } })),
+  };
+  const wrapper = mount(EvaluatorReviewView, {
+    props: { api, session: { id: 'session-1' }, initialProgress: progress },
+    global: { stubs: { MermaidChart: { template: '<div data-testid="mermaid-chart" />' } } },
+  });
+  return { wrapper, api };
+}
+
+describe('EvaluatorReviewView', () => {
+  it('requires a general opinion before opening the block explanations', async () => {
+    const { wrapper, api } = mountView();
+
+    expect(wrapper.get('[data-testid="general-review-next"]').attributes('disabled')).toBeDefined();
+
+    await wrapper.get('[data-testid="general-review-opinion"]').setValue('O fluxo apresenta a lógica completa.');
+    await wrapper.get('[data-testid="general-review-next"]').trigger('click');
+    await flushPromises();
+
+    expect(api.saveEvaluatorOpinion).toHaveBeenCalledWith(
+      'session-1',
+      'question-1',
+      'O fluxo apresenta a lógica completa.',
+    );
+    expect(wrapper.get('[data-testid="block-review"]').text()).toContain('Somar valores');
+    expect(wrapper.text()).toContain('Observação opcional');
+  });
+
+  it('saves the partial selection for the current block', async () => {
+    const { wrapper, api } = mountView();
+
+    await wrapper.get('[data-testid="general-review-opinion"]').setValue('O fluxo apresenta a lógica completa.');
+    await wrapper.get('[data-testid="general-review-next"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="decision-partial"]').setValue();
+    await flushPromises();
+
+    expect(api.saveEvaluatorBlockReview).toHaveBeenCalledWith(
+      'session-1',
+      'question-1',
+      'sum',
+      { decision: 'partial', observation: '' },
+    );
+    expect(wrapper.get('.button.primary').attributes('disabled')).toBeUndefined();
+  });
+});

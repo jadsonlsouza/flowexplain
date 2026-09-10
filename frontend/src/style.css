@@ -340,7 +340,16 @@ pre,
 }
 
 .evaluator-access { width: min(560px, 100%); margin: 42px auto; }
-.evaluator-review { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(340px, .8fr); gap: 18px; align-items: start; }
+.evaluator-review { display: grid; grid-template-columns: minmax(360px, .9fr) minmax(460px, 1.1fr); gap: 18px; align-items: start; }
+.evaluator-assessment, .evaluator-flow-panel { min-width: 0; }
+.evaluator-flow-panel { position: sticky; top: 18px; }
+.compact-heading { gap: 4px; }
+.field-note { margin: -6px 0 0; color: #66768d; font-size: .9rem; }
+.explanation-steps { margin: 0; padding-left: 22px; }
+.decision-group { display: grid; gap: 8px; margin: 0; border: 1px solid #dbe4ee; border-radius: 8px; padding: 12px; }
+.decision-group legend { padding: 0 4px; font-weight: 700; }
+.decision-option { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.decision-option input { width: 16px; height: 16px; }
 .reference-code { margin: 0; overflow: auto; border: 1px solid #dbe4ee; border-radius: 8px; background: #f8fafc; padding: 12px; white-space: pre-wrap; }
 @media (max-width: 900px) { .evaluator-review { grid-template-columns: 1fr; } }
 

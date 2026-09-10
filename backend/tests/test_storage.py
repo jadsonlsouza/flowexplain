@@ -390,28 +390,30 @@ def test_block_reviews_are_idempotent_and_gate_question_completion(tmp_path, mon
     batch = store.create_evaluator_batch("Lote", [exercise_id])
     session = store.open_evaluator_session(batch["accessCode"], "Ana")
 
-    store.save_evaluator_general_review(session["id"], exercise_id, "")
-    first_save = store.save_evaluator_block_review(session["id"], exercise_id, "read_number", True, "Fiel")
-    second_save = store.save_evaluator_block_review(session["id"], exercise_id, "read_number", True, "Fiel")
+    store.save_evaluator_general_review(session["id"], exercise_id, "O fluxo está bem organizado.")
+    first_save = store.save_evaluator_block_review(session["id"], exercise_id, "read_number", "correct", "Fiel")
+    second_save = store.save_evaluator_block_review(session["id"], exercise_id, "read_number", "correct", "Fiel")
 
     with pytest.raises(ValueError, match="every snapshot block"):
         store.complete_evaluator_question(session["id"], exercise_id)
 
-    store.save_evaluator_block_review(session["id"], exercise_id, "sum_even", False, "Ajustar o texto")
+    store.save_evaluator_block_review(session["id"], exercise_id, "sum_even", "partial", "Ajustar o texto")
     completion = store.complete_evaluator_question(session["id"], exercise_id)
     progress = store.get_evaluator_session_progress(session["id"])
 
     assert second_save["updatedAt"] == "2026-09-07T12:06:00+00:00"
-    assert progress["questions"][0]["generalReview"]["opinion"] == ""
+    assert progress["questions"][0]["generalReview"]["opinion"] == "O fluxo está bem organizado."
     assert progress["questions"][0]["blockReviews"] == [
         {
             "blockId": "read_number",
+            "decision": "correct",
             "isCorrect": True,
             "observation": "Fiel",
             "updatedAt": second_save["updatedAt"],
         },
         {
             "blockId": "sum_even",
+            "decision": "partial",
             "isCorrect": False,
             "observation": "Ajustar o texto",
             "updatedAt": "2026-09-07T12:08:00+00:00",
@@ -429,7 +431,7 @@ def test_export_evaluator_batch_includes_two_reviewers_and_unanswered_blocks(tmp
     ana = store.open_evaluator_session(batch["accessCode"], "Ana")
     bruno = store.open_evaluator_session(batch["accessCode"], "Bruno")
     store.save_evaluator_general_review(ana["id"], exercise_id, "Explicações claras")
-    store.save_evaluator_block_review(ana["id"], exercise_id, "read_number", True, "OK")
+    store.save_evaluator_block_review(ana["id"], exercise_id, "read_number", "partial", "OK")
 
     rows = store.export_evaluator_batch(batch["id"])
 
@@ -449,7 +451,7 @@ def test_export_evaluator_batch_includes_two_reviewers_and_unanswered_blocks(tmp
     assert answered["explanationPythonSnippet"] == "total = 0"
     assert answered["explanationSourceLines"] == "[1]"
     assert answered["explanationSteps"] == '["Inicializa o acumulador.", "Prepara a soma dos valores pares."]'
-    assert answered["decision"] is True
+    assert answered["decision"] == "partial"
     assert answered["observation"] == "OK"
     assert answered["generalOpinion"] == "Explicações claras"
     assert answered["generalReviewUpdatedAt"]
