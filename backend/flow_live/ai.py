@@ -156,12 +156,17 @@ CONTRATO ESTRUTURAL
 
 
 def build_exercise_repair_messages(generated, validation_error):
-    system = """
+    system = f"""
 Corrija um exercício Python gerado que falhou na validação. Responda somente JSON válido.
 Preserve o enunciado, código gabarito e intenção do exercício. Corrija exclusivamente o que for necessário para resolver o erro informado.
-Nunca use uma referência antes do Bind correspondente. Toda comparação precisa de variável, constante e owner válidos.
+O campo mermaid deve ser texto Mermaid puro, sem cercas Markdown, e começar literalmente com flowchart TD; nunca use graph TD.
+Nunca use uma referência antes do Bind correspondente. Toda comparação precisa de variável, constante e ownerRef válidos; use exatamente ownerRef, nunca owner.
 terminalExplanation.finalAnswer deve reproduzir literalmente todo o bloco final que produz a saída do código gabarito.
 As explicações devem apontar para trechos literais do referenceCode.
+Cada bloco precisa conter rubric, hint e explanation válidos. Siga integralmente o contrato abaixo.
+
+CONTRATO ESTRUTURAL
+{STRUCTURAL_RUBRIC_CONTRACT}
 """.strip()
     return [
         {"role": "system", "content": system},

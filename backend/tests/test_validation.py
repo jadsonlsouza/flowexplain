@@ -102,6 +102,37 @@ def test_normalize_generated_payload_keeps_valid_payload():
     assert normalized["examples"][0]["expected_stdout"] == "10\n"
 
 
+def test_normalize_accepts_equivalent_mermaid_graph_header_and_code_fence():
+    payload = valid_payload()
+    payload["mermaid"] = f"```mermaid\n{payload['mermaid'].replace('flowchart TD', 'graph TD', 1)}\n```"
+
+    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+    assert normalized["mermaid"].startswith("flowchart TD\n")
+    assert "```" not in normalized["mermaid"]
+
+
+def test_normalize_maps_comparison_owner_alias_to_owner_reference():
+    payload = valid_payload()
+    payload["blocks"][1]["rubric"] = {
+        "allOf": [
+            {"type": "ast_node", "node": "If", "bindNode": "decision"},
+            {
+                "type": "comparison",
+                "name": "!=",
+                "constant": 0,
+                "variableBind": "number",
+                "owner": "decision",
+            },
+        ],
+        "anyOf": [],
+    }
+
+    normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
+
+    assert normalized["blocks"][1]["rubric"]["allOf"][1]["ownerRef"] == "decision"
+
+
 def test_normalize_rejects_block_explanation_snippet_not_in_reference_code():
     payload = valid_payload()
     payload["blocks"][0]["explanation"]["pythonSnippet"] = "resultado = n * 2"

@@ -43,6 +43,15 @@ class RowFailureGenerator(FakeGenerator):
         return {**generated, "title": prompt}
 
 
+class EquivalentSyntaxGenerator(FakeGenerator):
+    def generate_exercise(self, prompt, reference_code, subject, examples):
+        generated = super().generate_exercise(prompt, reference_code, subject, examples)
+        return {
+            **generated,
+            "mermaid": f"```mermaid\n{generated['mermaid'].replace('flowchart TD', 'graph TD', 1)}\n```",
+        }
+
+
 def canonical_exercise_fixture():
     payload = {
         "title": "Dobro",
@@ -1395,6 +1404,26 @@ def test_evaluator_import_row_skips_an_existing_prompt_and_reference_code(tmp_pa
     assert second.status_code == 200
     assert second.get_json()["skipped"] is True
     assert len(generator.calls) == 1
+
+
+def test_evaluator_import_row_accepts_equivalent_mermaid_syntax(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": EquivalentSyntaxGenerator(),
+            "ASSISTANT": None,
+        }
+    )
+    client = app.test_client()
+
+    response = client.post(
+        "/api/evaluator/import-row",
+        json={"enunciado": "Leia um número.", "codigo": "print(input())", "assunto": "Entrada"},
+    )
+
+    assert response.status_code == 201
+    assert response.get_json()["exercise"]["mermaid"].startswith("flowchart TD")
 
 
 def test_evaluator_csv_import_rejects_non_exact_columns(client):

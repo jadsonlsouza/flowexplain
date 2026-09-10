@@ -150,11 +150,22 @@ def extract_shape_label(shape):
     return value.strip().strip('"')
 
 
+def normalize_mermaid_document(value):
+    lines = str(value or "").strip().splitlines()
+    if lines and lines[0].strip().startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].strip() == "```":
+        lines = lines[:-1]
+    if lines:
+        lines[0] = re.sub(r"^\s*graph\b", "flowchart", lines[0], count=1, flags=re.IGNORECASE)
+    return "\n".join(lines).strip()
+
+
 def normalize_generated_payload(data, fallback_prompt, fallback_code):
     if not isinstance(data, dict):
         raise GeneratedPayloadError("Generated payload must be a JSON object.")
 
-    mermaid = str(data.get("mermaid") or "").strip()
+    mermaid = normalize_mermaid_document(data.get("mermaid"))
     if not mermaid.startswith("flowchart"):
         raise GeneratedPayloadError("mermaid must start with flowchart.")
     mermaid_declarations = extract_mermaid_node_declarations(mermaid)
@@ -490,9 +501,16 @@ def normalize_requirements(requirements, label):
         item_label = f"{label}[{index}]"
         if not isinstance(requirement, dict):
             raise GeneratedPayloadError(f"{item_label} must be an object.")
+        requirement = dict(requirement)
         requirement_type = requirement.get("type")
         if requirement_type not in REQUIREMENT_FIELDS:
             raise GeneratedPayloadError(f"unknown rubric requirement type: {requirement_type}")
+        if (
+            requirement_type == "comparison"
+            and "owner" in requirement
+            and "ownerRef" not in requirement
+        ):
+            requirement["ownerRef"] = requirement.pop("owner")
         unknown_fields = set(requirement) - REQUIREMENT_FIELDS[requirement_type]
         if unknown_fields:
             raise GeneratedPayloadError(f"unknown rubric field: {sorted(unknown_fields)[0]}")
