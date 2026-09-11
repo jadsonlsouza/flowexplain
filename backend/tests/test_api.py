@@ -52,6 +52,169 @@ class EquivalentSyntaxGenerator(FakeGenerator):
         }
 
 
+class StagedGenerator:
+    mermaid = (
+        'flowchart TD\n'
+        'A(["Início"])\n'
+        'B[/"Ler número"/]\n'
+        'C[/"Mostrar resultado"/]\n'
+        'D(["Fim"])\n'
+        'A --> B\n'
+        'B --> C\n'
+        'C --> D'
+    )
+
+    def __init__(
+        self,
+        block_failures=0,
+        explanation_failures=0,
+        persistent_stage=None,
+        persistent_block_prompts=None,
+    ):
+        self.block_failures = block_failures
+        self.explanation_failures = explanation_failures
+        self.persistent_stage = persistent_stage
+        self.persistent_block_prompts = set(persistent_block_prompts or [])
+        self.calls = []
+
+    def generate_mermaid(self, prompt, reference_code, subject):
+        self.calls.append(("generate_mermaid", prompt, reference_code, subject))
+        if self.persistent_stage == "fluxograma":
+            return {"mermaid": "not a flowchart"}
+        return {"mermaid": self.mermaid}
+
+    def generate_blocks(self, prompt, reference_code, subject, mermaid):
+        self.calls.append(("generate_blocks", prompt, reference_code, subject, mermaid))
+        if (
+            self.persistent_stage == "blocos"
+            or prompt in self.persistent_block_prompts
+            or self.block_failures > 0
+        ):
+            self.block_failures = max(0, self.block_failures - 1)
+            return self._invalid_blocks()
+        return self._valid_blocks()
+
+    def repair_generated_blocks(
+        self,
+        prompt,
+        reference_code,
+        subject,
+        mermaid,
+        invalid_blocks,
+        validation_error,
+    ):
+        self.calls.append(
+            (
+                "repair_generated_blocks",
+                prompt,
+                reference_code,
+                subject,
+                mermaid,
+                invalid_blocks,
+                validation_error,
+            )
+        )
+        if self.persistent_stage == "blocos" or prompt in self.persistent_block_prompts:
+            return self._invalid_blocks()
+        return self._valid_blocks()
+
+    def generate_explanations(self, reference_code, mermaid, blocks):
+        self.calls.append(("generate_explanations", reference_code, mermaid, blocks))
+        if self.persistent_stage == "explicações" or self.explanation_failures > 0:
+            self.explanation_failures = max(0, self.explanation_failures - 1)
+            return self._invalid_explanations()
+        return self._valid_explanations()
+
+    def repair_generated_explanations(
+        self,
+        reference_code,
+        mermaid,
+        blocks,
+        invalid_explanations,
+        validation_error,
+    ):
+        self.calls.append(
+            (
+                "repair_generated_explanations",
+                reference_code,
+                mermaid,
+                blocks,
+                invalid_explanations,
+                validation_error,
+            )
+        )
+        if self.persistent_stage == "explicações":
+            return self._invalid_explanations()
+        return self._valid_explanations()
+
+    @staticmethod
+    def _valid_blocks():
+        return {
+            "blocks": [
+                {
+                    "id": "read",
+                    "mermaidNodeId": "B",
+                    "label": "Ler número",
+                    "kind": "input",
+                    "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
+                    "hint": "Leia o número.",
+                },
+                {
+                    "id": "show",
+                    "mermaidNodeId": "C",
+                    "label": "Mostrar resultado",
+                    "kind": "output",
+                    "rubric": {"allOf": [{"type": "call", "name": "print"}], "anyOf": []},
+                    "hint": "Mostre o resultado.",
+                },
+            ]
+        }
+
+    @classmethod
+    def _invalid_blocks(cls):
+        return {"blocks": cls._valid_blocks()["blocks"][:-1]}
+
+    @staticmethod
+    def _valid_explanations():
+        return {
+            "explanations": [
+                {
+                    "id": "read",
+                    "summary": "Lê o número.",
+                    "pythonSnippet": "n = int(input())",
+                    "sourceLines": [1],
+                    "steps": ["Solicita um valor.", "Converte o valor para inteiro."],
+                },
+                {
+                    "id": "show",
+                    "summary": "Mostra o dobro.",
+                    "pythonSnippet": "print(n * 2)",
+                    "sourceLines": [2],
+                    "steps": ["Calcula o dobro.", "Exibe o resultado."],
+                },
+            ],
+            "terminalExplanation": {
+                "summary": "Encerra mostrando o resultado.",
+                "steps": ["Calcula o dobro.", "Exibe a resposta final."],
+            },
+        }
+
+    @classmethod
+    def _invalid_explanations(cls):
+        payload = cls._valid_explanations()
+        payload["explanations"] = payload["explanations"][:-1]
+        return payload
+
+
+def staged_request_payload(prompt="Leia um número e mostre o dobro."):
+    return {
+        "subject": "Entrada",
+        "prompt": prompt,
+        "referenceCode": "n = int(input())\nprint(n * 2)",
+        "examples": [{"label": "Cinco", "stdin": "5\n", "expected_stdout": "10\n"}],
+    }
+
+
 def canonical_exercise_fixture():
     payload = {
         "title": "Dobro",
@@ -572,6 +735,117 @@ def test_create_draft_approve_and_fetch_for_practice(client):
     assert exercises[0]["title"] == "Dobro"
     practice = client.get(f"/api/exercises/{draft['id']}").get_json()["exercise"]
     assert practice["examples"][0]["expected_stdout"] == "10\n"
+
+
+def test_create_draft_assembles_the_complete_staged_payload(tmp_path):
+    generator = StagedGenerator()
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": generator,
+            "ASSISTANT": None,
+        }
+    )
+
+    response = app.test_client().post("/api/exercises/drafts", json=staged_request_payload())
+
+    assert response.status_code == 201
+    draft = response.get_json()["exercise"]
+    assert draft["status"] == "draft"
+    assert draft["subject"]["name"] == "Entrada"
+    assert [
+        {key: example[key] for key in ("label", "stdin", "expected_stdout", "is_suggested")}
+        for example in draft["examples"]
+    ] == [
+        {
+            "label": "Cinco",
+            "stdin": "5\n",
+            "expected_stdout": "10\n",
+            "is_suggested": True,
+        }
+    ]
+    assert [block["id"] for block in draft["blocks"]] == ["read", "show"]
+    assert draft["blocks"][0]["explanation"]["pythonSnippet"] == "n = int(input())"
+    assert draft["terminalExplanation"]["finalAnswer"] == "print(n * 2)"
+    assert [call[0] for call in generator.calls] == [
+        "generate_mermaid",
+        "generate_blocks",
+        "generate_explanations",
+    ]
+
+
+def test_create_draft_repairs_only_invalid_staged_blocks(tmp_path):
+    generator = StagedGenerator(block_failures=1)
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": generator,
+            "ASSISTANT": None,
+        }
+    )
+
+    response = app.test_client().post("/api/exercises/drafts", json=staged_request_payload())
+
+    assert response.status_code == 201
+    call_names = [call[0] for call in generator.calls]
+    assert call_names.count("generate_mermaid") == 1
+    assert call_names.count("generate_blocks") == 1
+    assert call_names.count("repair_generated_blocks") == 1
+    assert call_names.count("generate_explanations") == 1
+
+
+def test_create_draft_repairs_only_invalid_staged_explanations(tmp_path):
+    generator = StagedGenerator(explanation_failures=1)
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": generator,
+            "ASSISTANT": None,
+        }
+    )
+
+    response = app.test_client().post("/api/exercises/drafts", json=staged_request_payload())
+
+    assert response.status_code == 201
+    call_names = [call[0] for call in generator.calls]
+    assert call_names.count("generate_mermaid") == 1
+    assert call_names.count("generate_blocks") == 1
+    assert call_names.count("generate_explanations") == 1
+    assert call_names.count("repair_generated_explanations") == 1
+
+
+@pytest.mark.parametrize(
+    ("stage", "label"),
+    [
+        ("fluxograma", "fluxograma"),
+        ("blocos", "blocos e critérios"),
+        ("explicações", "explicações"),
+    ],
+)
+def test_create_draft_reports_persistent_stage_errors_without_saving(
+    tmp_path,
+    stage,
+    label,
+):
+    database_path = tmp_path / "db.sqlite"
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(database_path),
+            "GENERATOR": StagedGenerator(persistent_stage=stage),
+            "ASSISTANT": None,
+        }
+    )
+
+    response = app.test_client().post("/api/exercises/drafts", json=staged_request_payload())
+
+    assert response.status_code == 422
+    assert label in response.get_json()["error"]
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute("select count(*) from exercises").fetchone()[0] == 0
 
 
 def test_update_draft_before_approval(client):
@@ -1424,6 +1698,76 @@ def test_evaluator_import_row_accepts_equivalent_mermaid_syntax(tmp_path):
 
     assert response.status_code == 201
     assert response.get_json()["exercise"]["mermaid"].startswith("flowchart TD")
+
+
+def test_evaluator_import_row_uses_stages_and_recovers_on_a_later_row(tmp_path):
+    generator = StagedGenerator(persistent_block_prompts={"Falha"})
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": generator,
+            "ASSISTANT": None,
+        }
+    )
+    client = app.test_client()
+    reference_code = "n = int(input())\nprint(n * 2)"
+
+    failed = client.post(
+        "/api/evaluator/import-row",
+        json={"enunciado": "Falha", "codigo": reference_code, "assunto": "Entrada"},
+    )
+    created = client.post(
+        "/api/evaluator/import-row",
+        json={"enunciado": "Válida", "codigo": reference_code, "assunto": "Entrada"},
+    )
+
+    assert failed.status_code == 422
+    assert "blocos e critérios" in failed.get_json()["error"]
+    assert created.status_code == 201
+    assert created.get_json()["exercise"]["status"] == "approved"
+    assert [call[0] for call in generator.calls][-3:] == [
+        "generate_mermaid",
+        "generate_blocks",
+        "generate_explanations",
+    ]
+    exercises = client.get("/api/evaluator/exercises").get_json()["exercises"]
+    assert len(exercises) == 1
+    assert exercises[0]["prompt"] == "Válida"
+
+
+def test_evaluator_csv_import_uses_stages_and_continues_after_a_stage_error(tmp_path):
+    generator = StagedGenerator(persistent_block_prompts={"Falha"})
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": generator,
+            "ASSISTANT": None,
+        }
+    )
+    source = io.StringIO()
+    writer = csv.writer(source)
+    writer.writerow(["enunciado", "codigo", "assunto"])
+    writer.writerow(["Falha", "n = int(input())\nprint(n * 2)", "Entrada"])
+    writer.writerow(["Válida", "n = int(input())\nprint(n * 2)", "Entrada"])
+
+    response = app.test_client().post(
+        "/api/evaluator/imports",
+        data={"file": (io.BytesIO(source.getvalue().encode("utf-8")), "questions.csv")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    result = response.get_json()
+    assert {key: result[key] for key in ("total", "created", "failed")} == {
+        "total": 2,
+        "created": 1,
+        "failed": 1,
+    }
+    assert "blocos e critérios" in result["rows"][0]["error"]
+    assert result["rows"][1]["exercise"]["status"] == "approved"
+    assert result["rows"][1]["exercise"]["prompt"] == "Válida"
 
 
 def test_evaluator_csv_import_rejects_non_exact_columns(client):

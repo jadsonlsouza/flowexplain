@@ -9,6 +9,7 @@ from flask import Flask, jsonify, request, send_file
 
 try:
     from .ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
+    from .generation import GenerationStageError, generate_complete_exercise
     from .storage import ExerciseStore
     from .student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
     from .natural_language_validation import NaturalLanguageEvaluationError, normalize_natural_language_evaluation
@@ -20,6 +21,7 @@ try:
     )
 except ImportError:  # pragma: no cover - supports `python backend/flow_live/app.py`
     from flow_live.ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
+    from flow_live.generation import GenerationStageError, generate_complete_exercise
     from flow_live.storage import ExerciseStore
     from flow_live.student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
     from flow_live.natural_language_validation import NaturalLanguageEvaluationError, normalize_natural_language_evaluation
@@ -216,22 +218,20 @@ def create_app(test_config=None):
         if errors:
             return jsonify({"error": ", ".join(errors)}), 400
         try:
-            generated = generator.generate_exercise(
+            normalized = generate_complete_exercise(
+                generator,
                 clean(payload.get("prompt")),
                 clean(payload.get("referenceCode")),
                 clean(payload.get("subject")) or "Sem assunto",
                 payload.get("examples") or [],
-            )
-            normalized = normalize_generated_payload(
-                generated,
-                fallback_prompt=clean(payload.get("prompt")),
-                fallback_code=clean(payload.get("referenceCode")),
             )
             exercise_id = store.create_draft(normalized)
         except MissingAIConfiguration as exc:
             return jsonify({"error": str(exc)}), 503
         except json.JSONDecodeError:
             return jsonify({"error": "AI response was not valid JSON."}), 422
+        except GenerationStageError as exc:
+            return jsonify({"error": str(exc)}), 422
         except GeneratedPayloadError as exc:
             return jsonify({"error": str(exc)}), 422
         return jsonify({"exercise": store.get_exercise(exercise_id)}), 201
@@ -270,15 +270,13 @@ def create_app(test_config=None):
                 rows.append({"row": source_row, "error": ", ".join(missing)})
                 continue
             try:
-                generated = generator.generate_exercise(prompt, reference_code, subject, [])
-                for repair_attempt in range(3):
-                    try:
-                        normalized = normalize_generated_payload(generated, fallback_prompt=prompt, fallback_code=reference_code)
-                        break
-                    except GeneratedPayloadError as exc:
-                        if repair_attempt == 2 or not hasattr(generator, "repair_generated_exercise"):
-                            raise
-                        generated = generator.repair_generated_exercise(generated, str(exc))
+                normalized = generate_complete_exercise(
+                    generator,
+                    prompt,
+                    reference_code,
+                    subject,
+                    [],
+                )
                 exercise_id = store.create_draft(normalized)
                 exercise = store.approve_exercise(exercise_id)
                 rows.append(
@@ -292,6 +290,8 @@ def create_app(test_config=None):
                 rows.append({"row": source_row, "error": str(exc)})
             except json.JSONDecodeError:
                 rows.append({"row": source_row, "error": "AI response was not valid JSON."})
+            except GenerationStageError as exc:
+                rows.append({"row": source_row, "error": str(exc)})
             except GeneratedPayloadError as exc:
                 rows.append({"row": source_row, "error": str(exc)})
 
@@ -318,21 +318,21 @@ def create_app(test_config=None):
         if existing is not None:
             return jsonify({"exercise": existing, "skipped": True}), 200
         try:
-            generated = generator.generate_exercise(prompt, reference_code, subject, [])
-            for repair_attempt in range(3):
-                try:
-                    normalized = normalize_generated_payload(generated, fallback_prompt=prompt, fallback_code=reference_code)
-                    break
-                except GeneratedPayloadError as exc:
-                    if repair_attempt == 2 or not hasattr(generator, "repair_generated_exercise"):
-                        raise
-                    generated = generator.repair_generated_exercise(generated, str(exc))
+            normalized = generate_complete_exercise(
+                generator,
+                prompt,
+                reference_code,
+                subject,
+                [],
+            )
             exercise_id = store.create_draft(normalized)
             exercise = store.approve_exercise(exercise_id)
         except MissingAIConfiguration as exc:
             return jsonify({"error": str(exc)}), 503
         except json.JSONDecodeError:
             return jsonify({"error": "AI response was not valid JSON."}), 422
+        except GenerationStageError as exc:
+            return jsonify({"error": str(exc)}), 422
         except GeneratedPayloadError as exc:
             return jsonify({"error": str(exc)}), 422
         return jsonify({"exercise": exercise}), 201
