@@ -1,8 +1,14 @@
+import copy
+
 import pytest
 
 from flow_live.validation import (
     GeneratedPayloadError,
+    assemble_generated_payload,
     extract_mermaid_node_ids,
+    normalize_generated_blocks,
+    normalize_generated_explanations,
+    normalize_generated_mermaid,
     normalize_generated_payload,
 )
 
@@ -80,6 +86,23 @@ def valid_payload():
     }
 
 
+def staged_explanations_payload():
+    payload = valid_payload()
+    return {
+        "explanations": [
+            {
+                "id": block["id"],
+                **block["explanation"],
+            }
+            for block in payload["blocks"]
+        ],
+        "terminalExplanation": {
+            "summary": payload["terminalExplanation"]["summary"],
+            "steps": payload["terminalExplanation"]["steps"],
+        },
+    }
+
+
 def test_extract_mermaid_node_ids_for_common_shapes():
     mermaid = 'flowchart TD\nA(["Início"])\nB[/"Ler número"/]\nC{"É par?"}\nD["Somar"]\nA --> B\nB --> C\nC --> D'
 
@@ -90,6 +113,118 @@ def test_extract_mermaid_node_ids_from_inline_edge_declarations():
     mermaid = 'flowchart TD\nA(["Início"]) --> B[/"Ler número"/]\nB --> C["Calcular"]'
 
     assert extract_mermaid_node_ids(mermaid) == {"A", "B", "C"}
+
+
+def test_normalize_generated_mermaid_accepts_a_fenced_graph_document():
+    mermaid = valid_payload()["mermaid"].replace("flowchart TD", "graph TD", 1)
+
+    normalized = normalize_generated_mermaid({"mermaid": f"```mermaid\n{mermaid}\n```"})
+
+    assert normalized.startswith("flowchart TD\n")
+    assert "```" not in normalized
+
+
+def test_normalize_generated_blocks_requires_exact_nonterminal_mermaid_coverage():
+    payload = valid_payload()
+
+    blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, payload["mermaid"])
+
+    assert [block["mermaidNodeId"] for block in blocks] == ["B", "C", "D"]
+    assert all("explanation" not in block for block in blocks)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "error"),
+    [
+        (lambda blocks: blocks.pop(), "missing blocks for Mermaid node ids: D"),
+        (
+            lambda blocks: blocks.append(
+                {
+                    **blocks[-1],
+                    "id": "extra",
+                    "mermaidNodeId": "Z",
+                }
+            ),
+            "mermaidNodeId Z does not exist in mermaid",
+        ),
+        (
+            lambda blocks: blocks.__setitem__(0, {**blocks[0], "mermaidNodeId": "A"}),
+            "cannot reference a start or end node",
+        ),
+        (
+            lambda blocks: blocks.__setitem__(
+                0,
+                {
+                    **blocks[0],
+                    "rubric": {
+                        "allOf": [{"type": "call", "name": "input", "afterRef": "future"}],
+                        "anyOf": [],
+                    },
+                },
+            ),
+            "reference future must be declared before use",
+        ),
+    ],
+)
+def test_normalize_generated_blocks_rejects_invalid_staged_coverage_and_references(mutate, error):
+    payload = valid_payload()
+    blocks = copy.deepcopy(payload["blocks"])
+    mutate(blocks)
+
+    with pytest.raises(GeneratedPayloadError, match=error):
+        normalize_generated_blocks({"blocks": blocks}, payload["mermaid"])
+
+
+def test_normalize_generated_explanations_derives_terminal_output_from_reference_code():
+    payload = valid_payload()
+    blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, payload["mermaid"])
+    explanations = staged_explanations_payload()
+    explanations["terminalExplanation"]["finalAnswer"] = "modelo inventado"
+
+    with pytest.raises(GeneratedPayloadError, match="terminalExplanation only accepts summary and steps"):
+        normalize_generated_explanations(explanations, blocks, payload["referenceCode"])
+
+    explanations["terminalExplanation"].pop("finalAnswer")
+    normalized = normalize_generated_explanations(explanations, blocks, payload["referenceCode"])
+
+    assert normalized["terminalExplanation"]["finalAnswer"] == "print(n * 2)"
+    assert normalized["terminalExplanation"]["sourceLines"] == [2]
+
+
+def test_normalize_generated_explanations_requires_an_entry_for_each_finalized_block():
+    payload = valid_payload()
+    blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, payload["mermaid"])
+    explanations = staged_explanations_payload()
+    explanations["explanations"].pop()
+
+    with pytest.raises(GeneratedPayloadError, match="missing explanations for block ids: show_result"):
+        normalize_generated_explanations(explanations, blocks, payload["referenceCode"])
+
+
+def test_assemble_generated_payload_remains_compatible_with_legacy_normalization():
+    payload = valid_payload()
+    mermaid = normalize_generated_mermaid({"mermaid": payload["mermaid"]})
+    blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, mermaid)
+    explanations = normalize_generated_explanations(
+        staged_explanations_payload(),
+        blocks,
+        payload["referenceCode"],
+    )
+
+    assembled = assemble_generated_payload(
+        payload["prompt"],
+        payload["referenceCode"],
+        mermaid,
+        blocks,
+        explanations,
+    )
+
+    assert assembled["mermaid"] == normalize_generated_payload(
+        assembled,
+        payload["prompt"],
+        payload["referenceCode"],
+    )["mermaid"]
+    assert assembled["terminalExplanation"]["finalAnswer"] == "print(n * 2)"
 
 
 def test_normalize_generated_payload_keeps_valid_payload():

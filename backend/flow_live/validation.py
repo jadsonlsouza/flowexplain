@@ -161,23 +161,232 @@ def normalize_mermaid_document(value):
     return "\n".join(lines).strip()
 
 
+def normalize_generated_mermaid(data):
+    if not isinstance(data, dict):
+        raise GeneratedPayloadError("Generated payload must be a JSON object.")
+    if not isinstance(data.get("mermaid"), str):
+        raise GeneratedPayloadError("mermaid must be a string.")
+
+    mermaid = normalize_mermaid_document(data["mermaid"])
+    if not mermaid.startswith("flowchart"):
+        raise GeneratedPayloadError("mermaid must start with flowchart.")
+    validate_mermaid_nodes(mermaid)
+    return mermaid
+
+
+def validate_mermaid_nodes(mermaid):
+    declarations = extract_mermaid_node_declarations(mermaid)
+    seen_node_ids = set()
+    for node in declarations:
+        if node["id"] in seen_node_ids:
+            raise GeneratedPayloadError(f"duplicate Mermaid node id: {node['id']}")
+        seen_node_ids.add(node["id"])
+
+    node_ids = extract_mermaid_coverage_node_ids(mermaid)
+    if not node_ids:
+        raise GeneratedPayloadError("mermaid must contain nodes.")
+    return declarations, node_ids, extract_mermaid_terminal_node_ids(mermaid)
+
+
+def normalize_generated_blocks(data, mermaid):
+    if not isinstance(data, dict):
+        raise GeneratedPayloadError("Generated payload must be a JSON object.")
+
+    raw_blocks = data.get("blocks")
+    if not isinstance(raw_blocks, list) or not raw_blocks:
+        raise GeneratedPayloadError("blocks must contain at least one block.")
+
+    declarations, node_ids, terminal_node_ids = validate_mermaid_nodes(mermaid)
+    declared_nodes = {node["id"]: node for node in declarations}
+    undeclared_node_ids = sorted(node_ids - set(declared_nodes))
+    if undeclared_node_ids:
+        raise GeneratedPayloadError(
+            "every Mermaid node must have a declaration: "
+            f"{', '.join(undeclared_node_ids)}"
+        )
+
+    expected_nodes = [node for node in declarations if node["id"] not in terminal_node_ids]
+    normalized_blocks = []
+    seen_block_ids = set()
+    seen_mermaid_node_ids = set()
+    for index, block in enumerate(raw_blocks):
+        if not isinstance(block, dict):
+            raise GeneratedPayloadError(f"block {index + 1} must be an object.")
+
+        block_id = clean_required(block.get("id"), "block id")
+        if block_id in seen_block_ids:
+            raise GeneratedPayloadError(f"duplicate block id: {block_id}")
+        seen_block_ids.add(block_id)
+
+        mermaid_node_id = clean_required(block.get("mermaidNodeId"), "mermaidNodeId")
+        if mermaid_node_id not in node_ids:
+            raise GeneratedPayloadError(f"mermaidNodeId {mermaid_node_id} does not exist in mermaid.")
+        if mermaid_node_id in terminal_node_ids:
+            raise GeneratedPayloadError(
+                f"mermaidNodeId {mermaid_node_id} cannot reference a start or end node."
+            )
+        if mermaid_node_id in seen_mermaid_node_ids:
+            raise GeneratedPayloadError(f"duplicate mermaidNodeId: {mermaid_node_id}")
+        seen_mermaid_node_ids.add(mermaid_node_id)
+
+        mermaid_node = declared_nodes[mermaid_node_id]
+        label = clean_required(block.get("label"), "block label")
+        if clean_mermaid_label(label) != mermaid_node["label"]:
+            raise GeneratedPayloadError(
+                f"block label for {mermaid_node_id} must match its Mermaid node label."
+            )
+        kind = clean_required(block.get("kind"), "block kind").lower()
+        if kind not in mermaid_shape_kinds(mermaid_node["shape"]):
+            raise GeneratedPayloadError(
+                f"block kind {kind} is incompatible with Mermaid node {mermaid_node_id}."
+            )
+
+        rubric = normalize_rubric(block.get("rubric"))
+        if rubric.get("legacy"):
+            raise GeneratedPayloadError("legacy rubric requires regeneration.")
+        normalized_blocks.append(
+            {
+                "id": block_id,
+                "mermaidNodeId": mermaid_node_id,
+                "label": mermaid_node["label"],
+                "kind": kind,
+                "rubric": rubric,
+                "hint": clean_required(block.get("hint"), "block hint"),
+            }
+        )
+
+    expected_node_ids = [node["id"] for node in expected_nodes]
+    actual_node_ids = [block["mermaidNodeId"] for block in normalized_blocks]
+    missing_node_ids = [node_id for node_id in expected_node_ids if node_id not in seen_mermaid_node_ids]
+    if missing_node_ids:
+        raise GeneratedPayloadError(
+            f"missing blocks for Mermaid node ids: {', '.join(missing_node_ids)}"
+        )
+    if actual_node_ids != expected_node_ids:
+        raise GeneratedPayloadError("blocks must preserve Mermaid nonterminal node order.")
+
+    validate_block_reference_order(normalized_blocks)
+    return normalized_blocks
+
+
+def mermaid_shape_kinds(shape):
+    normalized_shape = str(shape or "").strip()
+    if normalized_shape.startswith("[/") and normalized_shape.endswith("/]"):
+        return {"input", "output"}
+    if normalized_shape.startswith("{") and normalized_shape.endswith("}"):
+        return {"decision", "loop"}
+    if normalized_shape.startswith("[") and normalized_shape.endswith("]"):
+        return {"process", "function"}
+    return set()
+
+
+def normalize_generated_explanations(data, blocks, reference_code):
+    if not isinstance(data, dict):
+        raise GeneratedPayloadError("Generated payload must be a JSON object.")
+    raw_explanations = data.get("explanations")
+    if not isinstance(raw_explanations, list):
+        raise GeneratedPayloadError("explanations must be a list.")
+
+    block_ids = []
+    for block in blocks:
+        if not isinstance(block, dict):
+            raise GeneratedPayloadError("blocks must contain block objects.")
+        block_id = clean_required(block.get("id"), "block id")
+        if block_id in block_ids:
+            raise GeneratedPayloadError(f"duplicate block id: {block_id}")
+        block_ids.append(block_id)
+
+    normalized_by_id = {}
+    for index, explanation in enumerate(raw_explanations):
+        if not isinstance(explanation, dict):
+            raise GeneratedPayloadError(f"explanation {index + 1} must be an object.")
+        block_id = clean_required(explanation.get("id"), "explanation id")
+        if block_id not in block_ids:
+            raise GeneratedPayloadError(f"unknown explanation block id: {block_id}")
+        if block_id in normalized_by_id:
+            raise GeneratedPayloadError(f"duplicate explanation block id: {block_id}")
+        normalized_by_id[block_id] = {
+            "id": block_id,
+            **normalize_canonical_explanation(
+                explanation,
+                reference_code,
+                "pythonSnippet",
+                2,
+                5,
+                "block explanation",
+            ),
+        }
+
+    missing_block_ids = [block_id for block_id in block_ids if block_id not in normalized_by_id]
+    if missing_block_ids:
+        raise GeneratedPayloadError(
+            f"missing explanations for block ids: {', '.join(missing_block_ids)}"
+        )
+
+    raw_terminal = data.get("terminalExplanation")
+    if not isinstance(raw_terminal, dict):
+        raise GeneratedPayloadError("terminalExplanation must be an object.")
+    if set(raw_terminal) - {"summary", "steps"}:
+        raise GeneratedPayloadError("terminalExplanation only accepts summary and steps.")
+    final_answer, source_lines = extract_terminal_final_answer(reference_code)
+    terminal_explanation = normalize_canonical_explanation(
+        {**raw_terminal, "finalAnswer": final_answer, "sourceLines": source_lines},
+        reference_code,
+        "finalAnswer",
+        2,
+        4,
+        "terminalExplanation",
+    )
+    return {
+        "explanations": [normalized_by_id[block_id] for block_id in block_ids],
+        "terminalExplanation": terminal_explanation,
+    }
+
+
+def assemble_generated_payload(prompt, reference_code, mermaid, blocks, explanations):
+    if not isinstance(explanations, dict):
+        raise GeneratedPayloadError("explanations must be a JSON object.")
+    normalized_explanations = explanations.get("explanations")
+    if not isinstance(normalized_explanations, list):
+        raise GeneratedPayloadError("explanations must contain a list.")
+    explanations_by_id = {
+        explanation.get("id"): explanation
+        for explanation in normalized_explanations
+        if isinstance(explanation, dict)
+    }
+    assembled_blocks = []
+    for block in blocks:
+        block_id = block.get("id") if isinstance(block, dict) else None
+        explanation = explanations_by_id.get(block_id)
+        if not isinstance(explanation, dict):
+            raise GeneratedPayloadError(f"missing explanation for block id: {block_id}")
+        assembled_blocks.append(
+            {
+                **block,
+                "explanation": {field: value for field, value in explanation.items() if field != "id"},
+            }
+        )
+
+    return normalize_generated_payload(
+        {
+            "prompt": prompt,
+            "referenceCode": reference_code,
+            "mermaid": mermaid,
+            "blocks": assembled_blocks,
+            "terminalExplanation": explanations.get("terminalExplanation"),
+            "examples": [],
+        },
+        fallback_prompt=prompt,
+        fallback_code=reference_code,
+    )
+
+
 def normalize_generated_payload(data, fallback_prompt, fallback_code):
     if not isinstance(data, dict):
         raise GeneratedPayloadError("Generated payload must be a JSON object.")
 
-    mermaid = normalize_mermaid_document(data.get("mermaid"))
-    if not mermaid.startswith("flowchart"):
-        raise GeneratedPayloadError("mermaid must start with flowchart.")
-    mermaid_declarations = extract_mermaid_node_declarations(mermaid)
-    seen_mermaid_node_ids = set()
-    for node in mermaid_declarations:
-        if node["id"] in seen_mermaid_node_ids:
-            raise GeneratedPayloadError(f"duplicate Mermaid node id: {node['id']}")
-        seen_mermaid_node_ids.add(node["id"])
-    mermaid_node_ids = extract_mermaid_coverage_node_ids(mermaid)
-    if not mermaid_node_ids:
-        raise GeneratedPayloadError("mermaid must contain nodes.")
-    terminal_node_ids = extract_mermaid_terminal_node_ids(mermaid)
+    mermaid = normalize_generated_mermaid(data)
+    _, mermaid_node_ids, terminal_node_ids = validate_mermaid_nodes(mermaid)
     reference_code = clean_first_present(
         data.get("referenceCode"),
         data.get("reference_code"),
