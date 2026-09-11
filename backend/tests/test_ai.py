@@ -182,6 +182,37 @@ def test_repair_generation_messages_preserve_successful_upstream_artifacts():
     assert "blocks" not in explanation_messages[0]["content"].lower()
 
 
+def test_block_repair_messages_freeze_candidate_block_identities():
+    candidate_blocks = staged_blocks_fixture()
+    messages = ai.build_block_repair_messages(
+        "Leia uma nota e informe o resultado.",
+        "note = int(input())\nresult = note * 2\nprint(result)",
+        "Entrada e saída",
+        staged_mermaid_fixture(),
+        candidate_blocks,
+        "reference result must be declared before use.",
+    )
+
+    system_prompt = messages[0]["content"]
+    user_payload = json.loads(messages[1]["content"])
+
+    assert "identidades de blocos recebidas são imutáveis" in system_prompt
+    assert user_payload["fixedBlocks"] == [
+        {
+            "id": "read_note",
+            "mermaidNodeId": "B",
+            "label": "Ler nota",
+            "kind": "input",
+        },
+        {
+            "id": "calculate_result",
+            "mermaidNodeId": "C",
+            "label": "Calcular resultado",
+            "kind": "process",
+        },
+    ]
+
+
 def test_generation_messages_include_prompt_and_reference_code():
     messages = build_exercise_generation_messages(
         prompt="Leia um número e mostre o dobro.",

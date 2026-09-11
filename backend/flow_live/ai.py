@@ -100,6 +100,18 @@ def _nonterminal_mermaid_nodes(mermaid):
     ]
 
 
+def _block_identities(blocks):
+    return [
+        {
+            "id": block.get("id"),
+            "mermaidNodeId": block.get("mermaidNodeId"),
+            "label": block.get("label"),
+            "kind": block.get("kind"),
+        }
+        for block in blocks
+    ]
+
+
 def build_block_generation_messages(prompt, reference_code, subject, mermaid):
     system = f"""
 Você é um tutor de programação Python e gerador de critérios estruturais.
@@ -161,6 +173,7 @@ Retorne exatamente {{"blocks":[...]}}.
 Retorne exatamente um bloco para cada nó não terminal recebido, na mesma ordem.
 Os nós Mermaid recebidos são imutáveis: não adicione, remova, renomeie ou altere a ordem deles.
 id, mermaidNodeId, label e kind devem corresponder exatamente ao nó recebido; kind deve ser um dos kinds permitidos para esse nó.
+As identidades de blocos recebidas são imutáveis: preserve exatamente id, mermaidNodeId, label e kind, na mesma ordem.
 Corrija rubric e hint para resolver o erro de validação e corresponder ao código gabarito.
 
 CONTRATO ESTRUTURAL
@@ -172,6 +185,7 @@ CONTRATO ESTRUTURAL
         "referenceCode": reference_code,
         "mermaid": mermaid,
         "nodes": _nonterminal_mermaid_nodes(mermaid),
+        "fixedBlocks": _block_identities(invalid_blocks),
         "invalidBlocks": invalid_blocks,
         "validationError": validation_error,
     }
