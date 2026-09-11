@@ -52,3 +52,13 @@ cd frontend && npm test -- --run && npm run build
 11. Os resultados ficam em cache durante a sessao, mesmo ao trocar de aba ou recolher o painel. Ao editar o codigo depois de gerar um resultado, ele recebe o aviso `Desatualizado`; gere novamente para atualiza-lo.
 12. Na aba Comparacao, `Correspondente` indica uma etapa alinhada ao gabarito, `Diferenca de caminho` indica ramificacoes ou ordem diferentes, `Ausente` indica uma etapa esperada que nao foi encontrada e `Extra informativo` indica uma etapa adicional do codigo do aluno.
 13. Rode exemplos, peca dicas e faca verificacao final.
+
+## Geração em Estágios
+
+A geração de exercícios com IA segue um pipeline desacoplado em 3 etapas com validação e reparo isolados:
+
+1. **Fluxograma Mermaid (`generate_mermaid`)**: gera apenas o diagrama em sintaxe `flowchart TD`, garantindo nós semânticos, formas apropriadas (ex: paralelogramos para entrada/saída) e fechamento visual de laços.
+2. **Blocos e Critérios (`generate_blocks`)**: recebe o fluxograma Mermaid imutável e valida o mapeamento exato dos nós não-terminais com rubricas estruturais e evidências de referência.
+3. **Explicações Canônicas (`generate_explanations`)**: gera explicações pedagógicas passo a passo vinculadas aos nós e trechos literais do código Python de referência. A resposta final do nó terminal (`terminalExplanation.finalAnswer`) é extraída deterministicamente no backend a partir do código Python.
+
+Falhas de validação durante o processo acionam reparo focado apenas na etapa que falhou, preservando os artefatos anteriores já aprovados e reportando o estágio com falha (`fluxograma`, `blocos e critérios` ou `explicações`) tanto na criação de rascunhos quanto na importação em lote via CSV.
