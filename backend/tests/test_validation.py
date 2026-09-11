@@ -124,6 +124,13 @@ def test_normalize_generated_mermaid_accepts_a_fenced_graph_document():
     assert "```" not in normalized
 
 
+def test_normalize_generated_mermaid_rejects_a_flowchart_prefix_that_is_not_the_keyword():
+    mermaid = valid_payload()["mermaid"].replace("flowchart TD", "flowcharting TD", 1)
+
+    with pytest.raises(GeneratedPayloadError, match="mermaid must start with flowchart"):
+        normalize_generated_mermaid({"mermaid": mermaid})
+
+
 def test_normalize_generated_blocks_requires_exact_nonterminal_mermaid_coverage():
     payload = valid_payload()
 
@@ -131,6 +138,28 @@ def test_normalize_generated_blocks_requires_exact_nonterminal_mermaid_coverage(
 
     assert [block["mermaidNodeId"] for block in blocks] == ["B", "C", "D"]
     assert all("explanation" not in block for block in blocks)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "error"),
+    [
+        (
+            lambda blocks: blocks.__setitem__(0, {**blocks[0], "label": "Ler outra coisa"}),
+            "must match its Mermaid node label",
+        ),
+        (
+            lambda blocks: blocks.__setitem__(1, {**blocks[1], "kind": "decision"}),
+            "is incompatible with Mermaid node C",
+        ),
+    ],
+)
+def test_normalize_generated_blocks_rejects_non_authoritative_label_and_kind(mutate, error):
+    payload = valid_payload()
+    blocks = copy.deepcopy(payload["blocks"])
+    mutate(blocks)
+
+    with pytest.raises(GeneratedPayloadError, match=error):
+        normalize_generated_blocks({"blocks": blocks}, payload["mermaid"])
 
 
 @pytest.mark.parametrize(

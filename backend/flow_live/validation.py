@@ -168,7 +168,7 @@ def normalize_generated_mermaid(data):
         raise GeneratedPayloadError("mermaid must be a string.")
 
     mermaid = normalize_mermaid_document(data["mermaid"])
-    if not mermaid.startswith("flowchart"):
+    if not re.match(r"^flowchart(?:\s+(?:TB|TD|BT|RL|LR)\b|$)", mermaid, re.IGNORECASE):
         raise GeneratedPayloadError("mermaid must start with flowchart.")
     validate_mermaid_nodes(mermaid)
     return mermaid
