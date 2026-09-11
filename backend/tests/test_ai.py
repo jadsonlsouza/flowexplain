@@ -31,6 +31,157 @@ def exercise_fixture():
     }
 
 
+def staged_mermaid_fixture():
+    return (
+        'flowchart TD\nA(["Início"])\nB[/"Ler nota"/]\n'
+        'C["Calcular resultado"]\nD(["Fim"])\nA --> B\nB --> C\nC --> D'
+    )
+
+
+def staged_blocks_fixture():
+    return [
+        {
+            "id": "read_note",
+            "mermaidNodeId": "B",
+            "label": "Ler nota",
+            "kind": "input",
+            "rubric": {"allOf": [{"type": "call", "name": "input"}], "anyOf": []},
+            "hint": "Leia a nota.",
+        },
+        {
+            "id": "calculate_result",
+            "mermaidNodeId": "C",
+            "label": "Calcular resultado",
+            "kind": "process",
+            "rubric": {"allOf": [{"type": "assignment", "targetBind": "result"}], "anyOf": []},
+            "hint": "Calcule o resultado.",
+        },
+    ]
+
+
+def staged_explanations_fixture():
+    return {
+        "explanations": [
+            {
+                "id": "read_note",
+                "summary": "Lê a nota.",
+                "pythonSnippet": "note = int(input())",
+                "sourceLines": [1],
+                "steps": ["Recebe a nota.", "Converte para inteiro."],
+            }
+        ],
+        "terminalExplanation": {
+            "summary": "Encerra o programa.",
+            "steps": ["Mostra o resultado.", "Finaliza a execução."],
+        },
+    }
+
+
+def test_mermaid_generation_messages_require_only_the_mermaid_json_object():
+    messages = ai.build_mermaid_generation_messages(
+        "Leia uma nota e informe o resultado.",
+        "note = int(input())\nprint(note)",
+        "Entrada e saída",
+    )
+
+    system_prompt = messages[0]["content"]
+
+    assert '{"mermaid":"..."}' in system_prompt
+    assert "flowchart TD" in system_prompt
+    assert "A explicação tem que ser abstrata" in system_prompt
+    assert "Todos os nós Mermaid devem usar texto entre aspas duplas" in system_prompt
+    assert "paralelogramo" in system_prompt
+    assert "Um nó por linha" in system_prompt
+    assert "Uma conexão por linha" in system_prompt
+    assert "A última ação do bloco do loop DEVE se conectar de volta" in system_prompt
+    assert "blocks" not in system_prompt
+    assert "rubric" not in system_prompt
+    assert "hint" not in system_prompt
+    assert "examples" not in system_prompt
+
+
+def test_block_generation_messages_lock_the_mermaid_node_mapping_and_rubric_contract():
+    mermaid = staged_mermaid_fixture()
+    messages = ai.build_block_generation_messages(
+        "Leia uma nota e informe o resultado.",
+        "note = int(input())\nresult = note * 2\nprint(result)",
+        "Entrada e saída",
+        mermaid,
+    )
+
+    system_prompt = messages[0]["content"]
+    user_payload = json.loads(messages[1]["content"])
+
+    assert '{"blocks":[...]}' in system_prompt
+    assert "não adicione, remova, renomeie ou altere a ordem" in system_prompt
+    assert "allOf contém requisitos simultaneamente obrigatórios" in system_prompt
+    assert "Toda referência Ref deve apontar para um Bind declarado em um bloco anterior" in system_prompt
+    assert "ownerRef" in system_prompt
+    assert user_payload["mermaid"] == mermaid
+    assert user_payload["nodes"] == [
+        {"mermaidNodeId": "B", "label": "Ler nota", "kinds": ["input", "output"]},
+        {"mermaidNodeId": "C", "label": "Calcular resultado", "kinds": ["function", "process"]},
+    ]
+
+
+def test_explanation_generation_messages_include_fixed_code_and_blocks_without_final_answer():
+    reference_code = "note = int(input())\nresult = note * 2\nprint(result)"
+    blocks = staged_blocks_fixture()
+    messages = ai.build_explanation_generation_messages(
+        reference_code, staged_mermaid_fixture(), blocks
+    )
+
+    system_prompt = messages[0]["content"]
+    user_payload = json.loads(messages[1]["content"])
+
+    assert "pythonSnippet" in system_prompt
+    assert "sourceLines" in system_prompt
+    assert "copiados literalmente do código-fonte" in system_prompt
+    assert "resposta final é derivada localmente" in system_prompt
+    assert "finalAnswer" not in system_prompt
+    assert user_payload["referenceCode"] == reference_code
+    assert user_payload["mermaid"] == staged_mermaid_fixture()
+    assert user_payload["blocks"] == staged_blocks_fixture()
+    assert "finalAnswer" not in user_payload
+
+
+def test_repair_generation_messages_preserve_successful_upstream_artifacts():
+    mermaid = staged_mermaid_fixture()
+    blocks = staged_blocks_fixture()
+    block_messages = ai.build_block_repair_messages(
+        "Leia uma nota e informe o resultado.",
+        "note = int(input())\nresult = note * 2\nprint(result)",
+        "Entrada e saída",
+        mermaid,
+        blocks,
+        "reference result must be declared before use.",
+    )
+    explanation_messages = ai.build_explanation_repair_messages(
+        "note = int(input())\nresult = note * 2\nprint(result)",
+        mermaid,
+        blocks,
+        staged_explanations_fixture(),
+        "missing explanation for block id: calculate_result",
+    )
+
+    block_payload = json.loads(block_messages[1]["content"])
+    explanation_payload = json.loads(explanation_messages[1]["content"])
+
+    assert block_payload["mermaid"] == mermaid
+    assert block_payload["nodes"] == [
+        {"mermaidNodeId": "B", "label": "Ler nota", "kinds": ["input", "output"]},
+        {"mermaidNodeId": "C", "label": "Calcular resultado", "kinds": ["function", "process"]},
+    ]
+    assert block_payload["invalidBlocks"] == blocks
+    assert block_payload["validationError"] == "reference result must be declared before use."
+    assert explanation_payload["mermaid"] == mermaid
+    assert explanation_payload["blocks"] == blocks
+    assert explanation_payload["invalidExplanations"] == staged_explanations_fixture()
+    assert explanation_payload["validationError"] == "missing explanation for block id: calculate_result"
+    assert "mermaid" not in explanation_messages[0]["content"].lower()
+    assert "blocks" not in explanation_messages[0]["content"].lower()
+
+
 def test_generation_messages_include_prompt_and_reference_code():
     messages = build_exercise_generation_messages(
         prompt="Leia um número e mostre o dobro.",
@@ -289,6 +440,60 @@ class FailingCompletions:
 class FailingClient:
     def __init__(self):
         self.chat = type("Chat", (), {"completions": FailingCompletions()})
+
+
+def test_openai_service_parses_each_staged_generation_response_as_json():
+    mermaid = staged_mermaid_fixture()
+    blocks = staged_blocks_fixture()
+    staged_calls = [
+        (
+            "generate_mermaid",
+            ("Leia uma nota.", "note = int(input())", "Entrada"),
+            {"mermaid": mermaid},
+        ),
+        (
+            "generate_blocks",
+            ("Leia uma nota.", "note = int(input())", "Entrada", mermaid),
+            {"blocks": blocks},
+        ),
+        (
+            "generate_explanations",
+            ("note = int(input())", mermaid, blocks),
+            staged_explanations_fixture(),
+        ),
+        (
+            "repair_generated_blocks",
+            (
+                "Leia uma nota.",
+                "note = int(input())",
+                "Entrada",
+                mermaid,
+                blocks,
+                "missing blocks for Mermaid node ids: C",
+            ),
+            {"blocks": blocks},
+        ),
+        (
+            "repair_generated_explanations",
+            (
+                "note = int(input())",
+                mermaid,
+                blocks,
+                staged_explanations_fixture(),
+                "missing explanation for block id: calculate_result",
+            ),
+            staged_explanations_fixture(),
+        ),
+    ]
+
+    for method_name, arguments, expected_payload in staged_calls:
+        client = FakeClient(json.dumps(expected_payload))
+        service = OpenAIAssistantService(api_key="test", model="gpt-4o", client=client)
+
+        payload = getattr(service, method_name)(*arguments)
+
+        assert payload == expected_payload
+        assert client.chat.completions.calls[0]["response_format"] == {"type": "json_object"}
 
 
 def test_openai_service_requests_short_block_explanation():

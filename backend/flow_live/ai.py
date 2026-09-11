@@ -1,6 +1,12 @@
 import json
 import os
 
+from .validation import (
+    extract_mermaid_nodes,
+    extract_mermaid_terminal_node_ids,
+    mermaid_shape_kinds,
+)
+
 try:
     from openai import OpenAI
 except ImportError:  # pragma: no cover
@@ -35,6 +41,172 @@ Para a soma das vendas, declare as formas exatas como alternativas completas: {"
 Um bloco não pode usar uma chamada, atribuição ou comparação genérica isolada quando o código gabarito fornece estrutura, operandos, escopo ou relações entre variáveis.
 Todo bloco Mermaid que não seja Início ou Fim deve ter pelo menos um requisito estrutural válido em allOf ou em um grupo allOf de anyOf. Nunca retorne rubric como texto, lista solta, acceptedEvidence ou explicação.
 """.strip()
+
+
+def build_mermaid_generation_messages(prompt, reference_code, subject):
+    system = """
+Você é um tutor de programação Python e gerador de fluxogramas interativos.
+Responda exclusivamente com JSON válido.
+
+REGRAS PEDAGÓGICAS DO FLUXOGRAMA
+A explicação tem que ser abstrata, evitando códigos explícitos de programação.
+Cada nó deve conter a ação principal do passo.
+Para explicar melhor um passo, crie nós auxiliares conectados ao passo principal.
+Escreva rótulos de ações em português do Brasil.
+
+REGRAS DO MERMAID
+O Mermaid deve começar com flowchart TD.
+Use apenas sintaxe de flowchart Mermaid.
+Processos devem usar A["Texto"].
+Decisões devem usar A{"Texto"}.
+Início e fim devem usar A(["Texto"]).
+Entrada e saída devem usar paralelogramo, por exemplo A[/"Ler número"/].
+Qualquer ação que envolva leitura, entrada, impressão, exibição ou saída de dados deve usar exclusivamente paralelogramo.
+Todos os nós Mermaid devem usar texto entre aspas duplas.
+Proibido usar <br> ou qualquer HTML.
+É proibido misturar caracteres de abertura e fechamento de nó, como abrir com { e fechar com ].
+Um nó por linha.
+Uma conexão por linha.
+No JSON, use \\n para separar as linhas do diagrama.
+Proibido encadear A --> B --> C na mesma linha.
+Proibido usar \\n ou \\\\n dentro de textos de nós.
+Conexões devem usar X --> Y, com rótulos como X -- "Sim" --> Y quando necessário.
+A última ação do bloco do loop DEVE se conectar de volta ao nó da condição principal para fechar o ciclo visual.
+
+CONTRATO DO JSON
+Retorne exatamente {"mermaid":"..."}.
+""".strip()
+    user = {
+        "subject": subject,
+        "prompt": prompt,
+        "referenceCode": reference_code,
+    }
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
+    ]
+
+
+def _nonterminal_mermaid_nodes(mermaid):
+    terminal_node_ids = extract_mermaid_terminal_node_ids(mermaid)
+    return [
+        {
+            "mermaidNodeId": node["id"],
+            "label": node["label"],
+            "kinds": sorted(mermaid_shape_kinds(node["shape"])),
+        }
+        for node in extract_mermaid_nodes(mermaid)
+        if node["id"] not in terminal_node_ids
+    ]
+
+
+def build_block_generation_messages(prompt, reference_code, subject, mermaid):
+    system = f"""
+Você é um tutor de programação Python e gerador de critérios estruturais.
+Responda exclusivamente com JSON válido contendo apenas blocks.
+Retorne exatamente {{"blocks":[...]}}.
+Cada bloco deve conter id, mermaidNodeId, label, kind, rubric e hint.
+Retorne exatamente um bloco para cada nó não terminal recebido, na mesma ordem.
+Os nós Mermaid recebidos são imutáveis: não adicione, remova, renomeie ou altere a ordem deles.
+id, mermaidNodeId, label e kind devem corresponder exatamente ao nó recebido; kind deve ser um dos kinds permitidos para esse nó.
+rubric deve corresponder ao código gabarito e hint deve ser uma dica curta que não entregue a resposta.
+
+CONTRATO ESTRUTURAL
+{STRUCTURAL_RUBRIC_CONTRACT}
+""".strip()
+    user = {
+        "subject": subject,
+        "prompt": prompt,
+        "referenceCode": reference_code,
+        "mermaid": mermaid,
+        "nodes": _nonterminal_mermaid_nodes(mermaid),
+    }
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
+    ]
+
+
+def build_explanation_generation_messages(reference_code, mermaid, blocks):
+    system = """
+Você é um tutor de programação Python e gerador de explicações canônicas.
+Responda exclusivamente com JSON válido contendo apenas explanations e terminalExplanation.
+Cada explicação deve ter id, summary, pythonSnippet, sourceLines e steps.
+Retorne exatamente uma explicação para cada id recebido, sem adicionar, remover ou alterar IDs.
+summary deve ser não vazio. pythonSnippet deve ser um trecho literal, contínuo e não vazio do código-fonte recebido.
+sourceLines deve ser uma lista ordenada e não vazia de linhas 1-indexadas que cubra exatamente pythonSnippet.
+steps deve conter de 2 a 5 strings não vazias.
+terminalExplanation deve conter apenas summary e steps; seus steps devem conter de 2 a 4 strings não vazias.
+Snippets devem ser copiados literalmente do código-fonte e cada referência de linha deve apontar para essas linhas.
+A resposta final é derivada localmente pelo serviço a partir do Python de referência e não deve ser fornecida.
+""".strip()
+    user = {
+        "referenceCode": reference_code,
+        "mermaid": mermaid,
+        "blocks": blocks,
+    }
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
+    ]
+
+
+def build_block_repair_messages(
+    prompt, reference_code, subject, mermaid, invalid_blocks, validation_error
+):
+    system = f"""
+Você é um tutor de programação Python. Corrija critérios estruturais inválidos.
+Responda exclusivamente com JSON válido contendo apenas blocks.
+Retorne exatamente {{"blocks":[...]}}.
+Retorne exatamente um bloco para cada nó não terminal recebido, na mesma ordem.
+Os nós Mermaid recebidos são imutáveis: não adicione, remova, renomeie ou altere a ordem deles.
+id, mermaidNodeId, label e kind devem corresponder exatamente ao nó recebido; kind deve ser um dos kinds permitidos para esse nó.
+Corrija rubric e hint para resolver o erro de validação e corresponder ao código gabarito.
+
+CONTRATO ESTRUTURAL
+{STRUCTURAL_RUBRIC_CONTRACT}
+""".strip()
+    user = {
+        "subject": subject,
+        "prompt": prompt,
+        "referenceCode": reference_code,
+        "mermaid": mermaid,
+        "nodes": _nonterminal_mermaid_nodes(mermaid),
+        "invalidBlocks": invalid_blocks,
+        "validationError": validation_error,
+    }
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
+    ]
+
+
+def build_explanation_repair_messages(
+    reference_code, mermaid, blocks, invalid_explanations, validation_error
+):
+    system = """
+Você é um tutor de programação Python. Corrija somente explicações canônicas inválidas.
+Responda exclusivamente com JSON válido contendo apenas explanations e terminalExplanation.
+Cada explicação deve ter id, summary, pythonSnippet, sourceLines e steps.
+Retorne exatamente uma explicação para cada id recebido, sem adicionar, remover ou alterar IDs.
+summary deve ser não vazio. pythonSnippet deve ser um trecho literal, contínuo e não vazio do código-fonte recebido.
+sourceLines deve ser uma lista ordenada e não vazia de linhas 1-indexadas que cubra exatamente pythonSnippet.
+steps deve conter de 2 a 5 strings não vazias.
+terminalExplanation deve conter apenas summary e steps; seus steps devem conter de 2 a 4 strings não vazias.
+Snippets devem ser copiados literalmente do código-fonte e cada referência de linha deve apontar para essas linhas.
+A resposta final é derivada localmente pelo serviço a partir do Python de referência e não deve ser fornecida.
+""".strip()
+    user = {
+        "referenceCode": reference_code,
+        "mermaid": mermaid,
+        "blocks": blocks,
+        "invalidExplanations": invalid_explanations,
+        "validationError": validation_error,
+    }
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
+    ]
 
 
 def build_exercise_generation_messages(prompt, reference_code, subject, examples):
@@ -398,6 +570,78 @@ class OpenAIAssistantService:
             response_format={"type": "json_object"},
             messages=build_exercise_generation_messages(prompt, reference_code, subject, examples),
             temperature=0.3,
+        )
+        return json.loads(response.choices[0].message.content)
+
+    def generate_mermaid(self, prompt, reference_code, subject):
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format={"type": "json_object"},
+            messages=build_mermaid_generation_messages(prompt, reference_code, subject),
+            temperature=0.3,
+        )
+        return json.loads(response.choices[0].message.content)
+
+    def generate_blocks(self, prompt, reference_code, subject, mermaid):
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format={"type": "json_object"},
+            messages=build_block_generation_messages(prompt, reference_code, subject, mermaid),
+            temperature=0.2,
+        )
+        return json.loads(response.choices[0].message.content)
+
+    def generate_explanations(self, reference_code, mermaid, blocks):
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format={"type": "json_object"},
+            messages=build_explanation_generation_messages(reference_code, mermaid, blocks),
+            temperature=0.2,
+        )
+        return json.loads(response.choices[0].message.content)
+
+    def repair_generated_blocks(
+        self, prompt, reference_code, subject, mermaid, invalid_blocks, validation_error
+    ):
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format={"type": "json_object"},
+            messages=build_block_repair_messages(
+                prompt,
+                reference_code,
+                subject,
+                mermaid,
+                invalid_blocks,
+                validation_error,
+            ),
+            temperature=0,
+        )
+        return json.loads(response.choices[0].message.content)
+
+    def repair_generated_explanations(
+        self, reference_code, mermaid, blocks, invalid_explanations, validation_error
+    ):
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format={"type": "json_object"},
+            messages=build_explanation_repair_messages(
+                reference_code,
+                mermaid,
+                blocks,
+                invalid_explanations,
+                validation_error,
+            ),
+            temperature=0,
         )
         return json.loads(response.choices[0].message.content)
 
