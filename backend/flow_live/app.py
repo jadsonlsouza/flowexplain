@@ -222,7 +222,7 @@ def create_app(test_config=None):
                 generator,
                 clean(payload.get("prompt")),
                 clean(payload.get("referenceCode")),
-                clean(payload.get("subject")) or "Sem assunto",
+                clean(payload.get("subject")),
                 payload.get("examples") or [],
             )
             exercise_id = store.create_draft(normalized)
@@ -261,7 +261,7 @@ def create_app(test_config=None):
                 continue
             prompt = clean(row.get("enunciado"))
             reference_code = clean(row.get("codigo"))
-            subject = clean(row.get("assunto")) or "Sem assunto"
+            subject = clean(row.get("assunto"))
             missing = require_fields(
                 {"prompt": prompt, "referenceCode": reference_code},
                 ["prompt", "referenceCode"],
@@ -310,7 +310,7 @@ def create_app(test_config=None):
         payload = request.get_json(silent=True) or {}
         prompt = clean(payload.get("enunciado"))
         reference_code = clean(payload.get("codigo"))
-        subject = clean(payload.get("assunto")) or "Sem assunto"
+        subject = clean(payload.get("assunto"))
         missing = require_fields({"prompt": prompt, "referenceCode": reference_code}, ["prompt", "referenceCode"])
         if missing:
             return jsonify({"error": ", ".join(missing)}), 400

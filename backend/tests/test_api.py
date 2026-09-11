@@ -206,6 +206,63 @@ class StagedGenerator:
         return payload
 
 
+class StrictBlockRepairGenerator(StagedGenerator):
+    def __init__(self):
+        super().__init__(block_failures=1)
+        self.repair_candidates = []
+
+    def repair_generated_blocks(
+        self,
+        prompt,
+        reference_code,
+        subject,
+        mermaid,
+        invalid_blocks,
+        validation_error,
+    ):
+        if not isinstance(invalid_blocks, list):
+            raise TypeError("invalid_blocks must be a list")
+        self.repair_candidates.append(invalid_blocks)
+        return super().repair_generated_blocks(
+            prompt,
+            reference_code,
+            subject,
+            mermaid,
+            invalid_blocks,
+            validation_error,
+        )
+
+
+class UnexpectedStageFailureGenerator(StagedGenerator):
+    def generate_blocks(self, prompt, reference_code, subject, mermaid):
+        if prompt == "Falha inesperada":
+            raise RuntimeError("provedor indisponível")
+        if prompt == "Falha no reparo":
+            self.calls.append(("generate_blocks", prompt, reference_code, subject, mermaid))
+            return self._invalid_blocks()
+        return super().generate_blocks(prompt, reference_code, subject, mermaid)
+
+    def repair_generated_blocks(
+        self,
+        prompt,
+        reference_code,
+        subject,
+        mermaid,
+        invalid_blocks,
+        validation_error,
+    ):
+        if prompt == "Falha no reparo":
+            raise RuntimeError("reparo indisponível")
+        return super().repair_generated_blocks(
+            prompt,
+            reference_code,
+            subject,
+            mermaid,
+            invalid_blocks,
+            validation_error,
+        )
+
+
 def staged_request_payload(prompt="Leia um número e mostre o dobro."):
     return {
         "subject": "Entrada",
@@ -753,6 +810,7 @@ def test_create_draft_assembles_the_complete_staged_payload(tmp_path):
     assert response.status_code == 201
     draft = response.get_json()["exercise"]
     assert draft["status"] == "draft"
+    assert draft["title"] == "Entrada"
     assert draft["subject"]["name"] == "Entrada"
     assert [
         {key: example[key] for key in ("label", "stdin", "expected_stdout", "is_suggested")}
@@ -776,7 +834,7 @@ def test_create_draft_assembles_the_complete_staged_payload(tmp_path):
 
 
 def test_create_draft_repairs_only_invalid_staged_blocks(tmp_path):
-    generator = StagedGenerator(block_failures=1)
+    generator = StrictBlockRepairGenerator()
     app = create_app(
         {
             "TESTING": True,
@@ -794,6 +852,8 @@ def test_create_draft_repairs_only_invalid_staged_blocks(tmp_path):
     assert call_names.count("generate_blocks") == 1
     assert call_names.count("repair_generated_blocks") == 1
     assert call_names.count("generate_explanations") == 1
+    assert len(generator.repair_candidates) == 1
+    assert [block["id"] for block in generator.repair_candidates[0]] == ["read"]
 
 
 def test_create_draft_repairs_only_invalid_staged_explanations(tmp_path):
@@ -815,6 +875,26 @@ def test_create_draft_repairs_only_invalid_staged_explanations(tmp_path):
     assert call_names.count("generate_blocks") == 1
     assert call_names.count("generate_explanations") == 1
     assert call_names.count("repair_generated_explanations") == 1
+
+
+def test_create_draft_derives_title_from_the_first_prompt_line_without_a_subject(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": StagedGenerator(),
+            "ASSISTANT": None,
+        }
+    )
+    payload = staged_request_payload("Primeira linha significativa\nDetalhes adicionais")
+    payload.pop("subject")
+
+    response = app.test_client().post("/api/exercises/drafts", json=payload)
+
+    assert response.status_code == 201
+    exercise = response.get_json()["exercise"]
+    assert exercise["title"] == "Primeira linha significativa"
+    assert exercise["subject"]["name"] == "Sem assunto"
 
 
 @pytest.mark.parametrize(
@@ -1726,6 +1806,7 @@ def test_evaluator_import_row_uses_stages_and_recovers_on_a_later_row(tmp_path):
     assert "blocos e critérios" in failed.get_json()["error"]
     assert created.status_code == 201
     assert created.get_json()["exercise"]["status"] == "approved"
+    assert created.get_json()["exercise"]["title"] == "Entrada"
     assert [call[0] for call in generator.calls][-3:] == [
         "generate_mermaid",
         "generate_blocks",
@@ -1768,6 +1849,43 @@ def test_evaluator_csv_import_uses_stages_and_continues_after_a_stage_error(tmp_
     assert "blocos e critérios" in result["rows"][0]["error"]
     assert result["rows"][1]["exercise"]["status"] == "approved"
     assert result["rows"][1]["exercise"]["prompt"] == "Válida"
+    assert result["rows"][1]["title"] == "Entrada"
+
+
+def test_evaluator_csv_import_wraps_unexpected_stage_errors_and_continues(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": UnexpectedStageFailureGenerator(),
+            "ASSISTANT": None,
+        }
+    )
+    source = io.StringIO()
+    writer = csv.writer(source)
+    writer.writerow(["enunciado", "codigo", "assunto"])
+    writer.writerow(["Falha inesperada", "n = int(input())\nprint(n * 2)", "Entrada"])
+    writer.writerow(["Falha no reparo", "n = int(input())\nprint(n * 2)", "Entrada"])
+    writer.writerow(["Válida", "n = int(input())\nprint(n * 2)", "Entrada"])
+
+    response = app.test_client().post(
+        "/api/evaluator/imports",
+        data={"file": (io.BytesIO(source.getvalue().encode("utf-8")), "questions.csv")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    result = response.get_json()
+    assert {key: result[key] for key in ("total", "created", "failed")} == {
+        "total": 3,
+        "created": 1,
+        "failed": 2,
+    }
+    assert "blocos e critérios" in result["rows"][0]["error"]
+    assert "provedor indisponível" in result["rows"][0]["error"]
+    assert "blocos e critérios" in result["rows"][1]["error"]
+    assert "reparo indisponível" in result["rows"][1]["error"]
+    assert result["rows"][2]["exercise"]["status"] == "approved"
 
 
 def test_evaluator_csv_import_rejects_non_exact_columns(client):

@@ -1,5 +1,6 @@
 import json
 
+from .ai import MissingAIConfiguration
 from .validation import (
     GeneratedPayloadError,
     assemble_generated_payload,
@@ -26,17 +27,19 @@ class GenerationStageError(ValueError):
 
 
 def generate_complete_exercise(generator, prompt, reference_code, subject, examples):
+    supplied_subject = str(subject or "").strip()
+    normalized_subject = supplied_subject or "Sem assunto"
     if not all(callable(getattr(generator, method, None)) for method in STAGED_GENERATION_METHODS):
         return _generate_legacy_exercise(
             generator,
             prompt,
             reference_code,
-            subject,
+            normalized_subject,
             examples,
         )
 
-    mermaid = _generate_mermaid(generator, prompt, reference_code, subject)
-    blocks = _generate_blocks(generator, prompt, reference_code, subject, mermaid)
+    mermaid = _generate_mermaid(generator, prompt, reference_code, normalized_subject)
+    blocks = _generate_blocks(generator, prompt, reference_code, normalized_subject, mermaid)
     explanations = _generate_explanations(generator, reference_code, mermaid, blocks)
 
     try:
@@ -53,7 +56,8 @@ def generate_complete_exercise(generator, prompt, reference_code, subject, examp
     return normalize_generated_payload(
         {
             **assembled,
-            "subject": subject,
+            "title": _derive_title(supplied_subject, prompt),
+            "subject": normalized_subject,
             "examples": examples or [],
         },
         fallback_prompt=prompt,
@@ -99,7 +103,7 @@ def _generate_blocks(generator, prompt, reference_code, subject, mermaid):
                 reference_code,
                 subject,
                 mermaid,
-                generated,
+                _extract_candidate_blocks(generated),
                 str(error),
             )
 
@@ -157,7 +161,28 @@ def _generate_legacy_exercise(generator, prompt, reference_code, subject, exampl
 def _call_stage(stage, operation, *args):
     try:
         return operation(*args)
+    except MissingAIConfiguration:
+        raise
     except json.JSONDecodeError as error:
         raise GenerationStageError(stage, "AI response was not valid JSON.") from error
     except GeneratedPayloadError as error:
         raise GenerationStageError(stage, str(error)) from error
+    except Exception as error:
+        detail = str(error).strip() or error.__class__.__name__
+        raise GenerationStageError(stage, detail) from error
+
+
+def _extract_candidate_blocks(generated):
+    if not isinstance(generated, dict):
+        return []
+    blocks = generated.get("blocks")
+    return blocks if isinstance(blocks, list) else []
+
+
+def _derive_title(subject, prompt):
+    if subject:
+        return subject
+    return next(
+        (line.strip() for line in str(prompt or "").splitlines() if line.strip()),
+        "Exercício",
+    )
