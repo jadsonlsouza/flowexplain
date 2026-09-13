@@ -770,6 +770,12 @@ def normalize_requirements(requirements, label):
                 raise GeneratedPayloadError(f"{item_label} operator must be a non-empty string.")
             if form is not None and form not in ACCUMULATION_FORMS:
                 raise GeneratedPayloadError(f"{item_label} unsupported accumulation form: {form}")
+            if operator == "+":
+                requirement["form"] = "self_add"
+                form = "self_add"
+            elif operator == "+=":
+                requirement["form"] = "augmented"
+                form = "augmented"
             if form == "self_add" and operator is not None and operator != "+":
                 raise GeneratedPayloadError(f"{item_label} self_add requires the + operator.")
             if form == "augmented" and operator is not None and operator != "+=":

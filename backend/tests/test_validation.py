@@ -775,6 +775,32 @@ def test_normalize_rejects_values_the_extractor_contract_cannot_emit(requirement
 
 
 @pytest.mark.parametrize(
+    ("operator", "form"),
+    [
+        ("+", "self_add"),
+        ("+=", "augmented"),
+    ],
+)
+def test_normalize_canonicalizes_accumulation_form_from_operator(operator, form):
+    payload = valid_payload()
+    payload["blocks"][0]["rubric"] = {
+        "allOf": [
+            {
+                "type": "accumulation",
+                "targetBind": "total",
+                "operator": operator,
+                "form": "augmented" if operator == "+" else "self_add",
+            }
+        ],
+        "anyOf": [],
+    }
+
+    normalized = normalize_generated_payload(payload, "Prompt", "pass")
+
+    assert normalized["blocks"][0]["rubric"]["allOf"][0]["form"] == form
+
+
+@pytest.mark.parametrize(
     "requirement",
     [
         {"type": "comparison", "name": "!=", "variableBind": []},
