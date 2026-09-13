@@ -138,6 +138,12 @@ export class ApiClient {
     return data.batch;
   }
 
+  async deleteEvaluatorBatch(batchId) {
+    return this.request(`/api/evaluator/batches/${encodeURIComponent(batchId)}`, {
+      method: 'DELETE',
+    });
+  }
+
   evaluatorBatchExportUrl(batchId) {
     return `${this.baseUrl}/api/evaluator/batches/${encodeURIComponent(batchId)}/export.csv`;
   }

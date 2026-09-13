@@ -655,6 +655,28 @@ def test_structured_rubric_schema_rejects_empty_reference_strings():
     )
 
 
+def test_structured_rubric_schema_requires_a_mandatory_requirement_per_block():
+    rubric_schema = ai.RUBRIC_BLOCKS_RESPONSE_FORMAT["json_schema"]["schema"]["$defs"][
+        "rubric"
+    ]
+
+    assert rubric_schema["properties"]["allOf"]["minItems"] == 1
+
+
+def test_block_prompt_does_not_teach_a_future_reference():
+    messages = ai.build_block_generation_messages(
+        "Leia vendas até zero.",
+        "total = 0\nvalor = int(input())\nwhile valor != 0:\n    total += valor\n    valor = int(input())\nprint(total)",
+        "Repetição",
+        'flowchart TD\nA(["Início"])\nB["Somar"]\nC(["Fim"])\nA --> B\nB --> C',
+    )
+
+    system_prompt = messages[0]["content"]
+
+    assert '"bindOccurrence":"read_again","parentRef":"sales_loop","afterRef":"sum_step"' not in system_prompt
+    assert "IDs Mermaid nunca são nomes de Bind ou Ref" in system_prompt
+
+
 def test_explanation_messages_ground_each_step_in_problem_and_numbered_reference_code():
     messages = build_explanation_generation_messages(
         "Leia uma nota e informe o dobro.",

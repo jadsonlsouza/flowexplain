@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { ApiClient } from './api/client.js';
 import CatalogView from './views/CatalogView.vue';
 import CreateExerciseView from './views/CreateExerciseView.vue';
@@ -18,6 +18,19 @@ const practiceAnswerMode = ref('code');
 const practiceAnswerModes = ref([]);
 const evaluatorSession = ref(null);
 const evaluatorProgress = ref(null);
+const isEvaluatorPublic = ref(false);
+const EVALUATOR_PUBLIC_HASH = '#/avaliar';
+
+function syncRouteFromHash() {
+  const evaluatorRoute = window.location.hash === EVALUATOR_PUBLIC_HASH;
+  isEvaluatorPublic.value = evaluatorRoute;
+  if (evaluatorRoute && !['evaluator-access', 'evaluator-review'].includes(currentView.value)) {
+    currentView.value = 'evaluator-access';
+  }
+  if (!evaluatorRoute && ['evaluator-access', 'evaluator-review'].includes(currentView.value)) {
+    showCatalog();
+  }
+}
 
 function showCatalog() {
   currentView.value = 'catalog';
@@ -39,7 +52,12 @@ function showEvaluatorCampaigns() {
   currentView.value = 'evaluator-campaigns';
 }
 
-function showEvaluatorAccess() { currentView.value = 'evaluator-access'; }
+function showEvaluatorAccess() {
+  if (window.location.hash !== EVALUATOR_PUBLIC_HASH) {
+    window.location.hash = EVALUATOR_PUBLIC_HASH;
+  }
+  syncRouteFromHash();
+}
 function openEvaluatorSession(payload) {
   evaluatorSession.value = payload.session;
   evaluatorProgress.value = payload.progress;
@@ -64,11 +82,20 @@ function setPracticeAnswerModes(modes) {
     practiceAnswerMode.value = practiceAnswerModes.value[0]?.value || 'code';
   }
 }
+
+onMounted(() => {
+  syncRouteFromHash();
+  window.addEventListener('hashchange', syncRouteFromHash);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('hashchange', syncRouteFromHash);
+});
 </script>
 
 <template>
   <main class="app-shell">
-    <header class="topbar">
+    <header v-if="!isEvaluatorPublic" class="topbar">
       <div>
         <p class="eyebrow">Fluxograma Live</p>
         <h1>Exercícios Python com fluxograma vivo</h1>
@@ -97,8 +124,14 @@ function setPracticeAnswerModes(modes) {
         <button class="nav-button" type="button" data-testid="nav-evaluator-campaigns" @click="showEvaluatorCampaigns">
           Avaliações
         </button>
-        <button class="nav-button" type="button" @click="showEvaluatorAccess">Acessar avaliação</button>
+        <a class="nav-button" :href="EVALUATOR_PUBLIC_HASH">Acessar avaliação</a>
       </nav>
+    </header>
+    <header v-else class="topbar evaluator-public-topbar">
+      <div>
+        <p class="eyebrow">Fluxograma Live</p>
+        <h1>Avaliação de fluxogramas</h1>
+      </div>
     </header>
 
     <CatalogView

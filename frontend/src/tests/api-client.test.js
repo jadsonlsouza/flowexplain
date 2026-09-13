@@ -129,4 +129,19 @@ describe('ApiClient', () => {
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ name: 'Grupo A', exerciseIds: ['e1'] }) }),
     );
   });
+
+  it('deletes an evaluator batch', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ deletedBatchId: 'batch 1' }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    await expect(client.deleteEvaluatorBatch('batch 1')).resolves.toEqual({ deletedBatchId: 'batch 1' });
+
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:4000/api/evaluator/batches/batch%201',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+  });
 });

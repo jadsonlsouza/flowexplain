@@ -492,3 +492,29 @@ def test_export_evaluator_batch_includes_two_reviewers_and_unanswered_blocks(tmp
     )
     assert unanswered["decision"] is None
     assert unanswered["observation"] is None
+
+
+def test_delete_evaluator_batch_removes_its_reviews_but_keeps_catalog_exercise(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = create_approved_exercise(store)
+    batch = store.create_evaluator_batch("Lote", [exercise_id])
+    session = store.open_evaluator_session(batch["accessCode"], "Ana")
+    store.save_evaluator_general_review(session["id"], exercise_id, "Fluxo claro.")
+    store.save_evaluator_block_review(session["id"], exercise_id, "read_number", "correct", "")
+
+    deleted = store.delete_evaluator_batch(batch["id"])
+
+    assert deleted["id"] == batch["id"]
+    assert store.list_evaluator_batches() == []
+    assert store.get_exercise(exercise_id)["id"] == exercise_id
+    with store.connect() as conn:
+        assert conn.execute("select count(*) from evaluator_sessions").fetchone()[0] == 0
+        assert conn.execute("select count(*) from evaluator_reviews").fetchone()[0] == 0
+        assert conn.execute("select count(*) from evaluator_block_reviews").fetchone()[0] == 0
+
+
+def test_delete_evaluator_batch_rejects_a_missing_batch(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+
+    with pytest.raises(KeyError, match="Evaluator batch not found"):
+        store.delete_evaluator_batch("missing")

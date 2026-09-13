@@ -5,6 +5,7 @@ import pytest
 from flow_live.validation import (
     GeneratedPayloadError,
     assemble_generated_payload,
+    canonicalize_ai_block_references,
     extract_terminal_final_answer,
     extract_mermaid_node_ids,
     normalize_generated_blocks,
@@ -205,6 +206,94 @@ def test_normalize_generated_blocks_rejects_invalid_staged_coverage_and_referenc
         normalize_generated_blocks({"blocks": blocks}, payload["mermaid"])
 
 
+def test_canonicalize_ai_block_references_turns_first_value_refs_into_bindings():
+    payload = valid_payload()
+    blocks = copy.deepcopy(payload["blocks"])
+    blocks[0]["rubric"] = {
+        "allOf": [
+            {"type": "call", "name": "input", "targetRef": "notas"},
+        ],
+        "anyOf": [],
+    }
+
+    canonical = canonicalize_ai_block_references({"blocks": blocks})
+
+    assert canonical["blocks"][0]["rubric"]["allOf"] == [
+        {"type": "call", "name": "input", "targetBind": "notas"},
+    ]
+    normalize_generated_blocks(canonical, payload["mermaid"])
+
+
+def test_canonicalize_ai_block_references_pairs_comparison_with_local_owner():
+    payload = valid_payload()
+    blocks = copy.deepcopy(payload["blocks"])
+    blocks[1]["rubric"] = {
+        "allOf": [
+            {"type": "ast_node", "node": "If", "bindNode": "decision_node"},
+            {
+                "type": "comparison",
+                "name": "==",
+                "constant": 2,
+                "variableBind": "value",
+                "ownerRef": "D",
+            },
+        ],
+        "anyOf": [],
+    }
+
+    canonical = canonicalize_ai_block_references({"blocks": blocks})
+
+    assert canonical["blocks"][1]["rubric"]["allOf"][1]["ownerRef"] == "decision_node"
+    normalize_generated_blocks(canonical, payload["mermaid"])
+
+
+def test_canonicalize_ai_block_references_pairs_an_invalid_owner_before_its_node():
+    payload = valid_payload()
+    blocks = copy.deepcopy(payload["blocks"])
+    blocks[1]["rubric"] = {
+        "allOf": [
+            {
+                "type": "comparison",
+                "name": "==",
+                "constant": 2,
+                "variableBind": "value",
+                "ownerRef": ".",
+            },
+            {"type": "ast_node", "node": "If", "bindNode": "decision_node"},
+        ],
+        "anyOf": [],
+    }
+
+    canonical = canonicalize_ai_block_references({"blocks": blocks})
+
+    assert canonical["blocks"][1]["rubric"]["allOf"][0]["type"] == "ast_node"
+    assert canonical["blocks"][1]["rubric"]["allOf"][1]["ownerRef"] == "decision_node"
+    normalize_generated_blocks(canonical, payload["mermaid"])
+
+
+def test_canonicalize_ai_block_references_removes_only_unbound_optional_relations():
+    payload = valid_payload()
+    blocks = copy.deepcopy(payload["blocks"])
+    blocks[0]["rubric"] = {
+        "allOf": [
+            {
+                "type": "call",
+                "name": "input",
+                "targetBind": "value",
+                "afterRef": "depois_intervalo",
+            },
+        ],
+        "anyOf": [],
+    }
+
+    canonical = canonicalize_ai_block_references({"blocks": blocks})
+
+    assert canonical["blocks"][0]["rubric"]["allOf"] == [
+        {"type": "call", "name": "input", "targetBind": "value"},
+    ]
+    normalize_generated_blocks(canonical, payload["mermaid"])
+
+
 def test_normalize_generated_explanations_derives_terminal_output_from_reference_code():
     payload = valid_payload()
     blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, payload["mermaid"])
@@ -288,6 +377,52 @@ def test_normalize_generated_explanations_derives_exact_snippet_from_line_range(
     assert normalized["explanations"][0]["pythonSnippet"] == "n = int(input())"
     assert normalized["explanations"][0]["sourceLines"] == [1]
     assert normalized["explanations"][1]["pythonSnippet"] == "print(n * 2)"
+
+
+def test_explanation_source_range_trims_blank_boundaries_before_building_snippet():
+    payload = valid_payload()
+    blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, payload["mermaid"])
+    generated = {
+        "explanations": {
+            block["id"]: {
+                "summary": "Relaciona o passo ao código que resolve o problema.",
+                "sourceStartLine": 1,
+                "sourceEndLine": 2,
+                "steps": ["Explica o papel do passo na solução."],
+            }
+            for block in blocks
+        },
+        "terminalExplanation": {"summary": "Conclui.", "steps": ["Finaliza."]},
+    }
+    reference_code = "\nprint('resultado')"
+
+    normalized = normalize_generated_explanations(generated, blocks, reference_code)
+
+    assert normalized["explanations"][0]["pythonSnippet"] == "print('resultado')"
+    assert normalized["explanations"][0]["sourceLines"] == [2]
+
+
+def test_explanation_source_range_uses_nearest_code_when_model_points_to_a_blank_line():
+    payload = valid_payload()
+    blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, payload["mermaid"])
+    generated = {
+        "explanations": {
+            block["id"]: {
+                "summary": "Relaciona o passo ao código que resolve o problema.",
+                "sourceStartLine": 2,
+                "sourceEndLine": 2,
+                "steps": ["Explica o papel do passo na solução."],
+            }
+            for block in blocks
+        },
+        "terminalExplanation": {"summary": "Conclui.", "steps": ["Finaliza."]},
+    }
+    reference_code = "entrada = input()\n\nprint(entrada)"
+
+    normalized = normalize_generated_explanations(generated, blocks, reference_code)
+
+    assert normalized["explanations"][0]["pythonSnippet"] == "entrada = input()"
+    assert normalized["explanations"][0]["sourceLines"] == [1]
 
 
 @pytest.mark.parametrize(

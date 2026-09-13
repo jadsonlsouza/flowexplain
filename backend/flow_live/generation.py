@@ -4,6 +4,7 @@ from .ai import MissingAIConfiguration
 from .validation import (
     GeneratedPayloadError,
     assemble_generated_payload,
+    canonicalize_ai_block_references,
     normalize_generated_blocks,
     normalize_generated_explanations,
     normalize_generated_mermaid,
@@ -88,7 +89,10 @@ def _generate_blocks(generator, prompt, reference_code, subject, mermaid):
         mermaid,
     )
     try:
-        return normalize_generated_blocks(generated, mermaid)
+        return normalize_generated_blocks(
+            canonicalize_ai_block_references(generated),
+            mermaid,
+        )
     except GeneratedPayloadError as error:
         raise GenerationStageError("blocos e critérios", str(error)) from error
 

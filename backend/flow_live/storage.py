@@ -400,6 +400,24 @@ class ExerciseStore:
             ).fetchall()
         return [serialize_evaluator_batch(row) for row in rows]
 
+    def delete_evaluator_batch(self, batch_id):
+        with self.connect() as conn:
+            batch = conn.execute(
+                """
+                select b.id, b.name, b.access_code, b.status, b.created_at,
+                       count(e.exercise_id) as exercise_count
+                  from evaluator_batches b
+                  left join evaluator_batch_exercises e on e.batch_id = b.id
+                 where b.id = ?
+                 group by b.id, b.name, b.access_code, b.status, b.created_at
+                """,
+                (batch_id,),
+            ).fetchone()
+            if batch is None:
+                raise KeyError("Evaluator batch not found.")
+            conn.execute("delete from evaluator_batches where id = ?", (batch_id,))
+        return serialize_evaluator_batch(batch)
+
     def open_evaluator_session(self, access_code, reviewer_name):
         cleaned_code = str(access_code or "").strip().upper()
         cleaned_name = clean_evaluator_name(reviewer_name, "Reviewer name")

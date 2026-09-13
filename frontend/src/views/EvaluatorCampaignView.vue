@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
+import { Trash2 } from 'lucide-vue-next';
 
 const props = defineProps({ api: { type: Object, required: true } });
 const exercises = ref([]);
@@ -41,6 +42,25 @@ async function createBatch() {
     batches.value = await props.api.listEvaluatorBatches();
   } catch (err) {
     error.value = err.message || 'Não foi possível criar o lote.';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function deleteBatch(batch) {
+  const confirmed = window.confirm(
+    `Excluir o lote "${batch.name}"? As avaliações e observações dos avaliadores deste lote serão apagadas. As questões do catálogo permanecerão disponíveis.`,
+  );
+  if (!confirmed) return;
+
+  loading.value = true;
+  error.value = '';
+  try {
+    await props.api.deleteEvaluatorBatch(batch.id);
+    batches.value = batches.value.filter((item) => item.id !== batch.id);
+    if (createdBatch.value?.id === batch.id) createdBatch.value = null;
+  } catch (err) {
+    error.value = err.message || 'Não foi possível excluir o lote.';
   } finally {
     loading.value = false;
   }
@@ -101,6 +121,16 @@ onMounted(load);
           <span>{{ batch.exerciseCount }} questão(ões)</span>
           <code class="code-pill">{{ batch.accessCode }}</code>
           <a class="button secondary download-link" :href="props.api.evaluatorBatchExportUrl(batch.id)">Baixar CSV</a>
+          <button
+            class="icon-button danger"
+            type="button"
+            :disabled="loading"
+            :aria-label="`Excluir lote ${batch.name}`"
+            :title="`Excluir lote ${batch.name}`"
+            @click="deleteBatch(batch)"
+          >
+            <Trash2 :size="17" aria-hidden="true" />
+          </button>
         </article>
       </div>
     </section>

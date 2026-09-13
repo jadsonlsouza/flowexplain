@@ -126,7 +126,7 @@ def create_app(test_config=None):
         if "Access-Control-Allow-Headers" not in response.headers:
             response.headers["Access-Control-Allow-Headers"] = "Content-Type"
         if "Access-Control-Allow-Methods" not in response.headers:
-            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, OPTIONS"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
         return response
 
     default_db = Path(__file__).resolve().parent.parent / "data" / "fluxograma_live.sqlite"
@@ -294,6 +294,14 @@ def create_app(test_config=None):
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify({"batch": batch}), 201
+
+    @app.delete("/api/evaluator/batches/<batch_id>")
+    def delete_evaluator_batch(batch_id):
+        try:
+            store.delete_evaluator_batch(batch_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        return jsonify({"deletedBatchId": batch_id})
 
     @app.post("/api/evaluator/access")
     def open_evaluator_access():

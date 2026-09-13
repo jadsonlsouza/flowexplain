@@ -1,4 +1,5 @@
 import ast
+import copy
 import re
 import unicodedata
 
@@ -63,6 +64,11 @@ REFERENCE_FIELDS = OCCURRENCE_FIELDS | {
 }
 BINDING_FIELDS = {"bindNode", "bindOccurrence", "variableBind", "targetBind", "sourceBind"}
 STRUCTURAL_REFERENCE_FIELDS = REFERENCE_FIELDS - BINDING_FIELDS
+VALUE_REFERENCE_BIND_PAIRS = (
+    ("variableRef", "variableBind"),
+    ("targetRef", "targetBind"),
+    ("sourceRef", "sourceBind"),
+)
 AST_NODE_NAMES = {"If", "While", "For", "FunctionDef", "Return", "Assign", "AnnAssign", "AugAssign", "Expr"}
 COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
 ARITHMETIC_OPERATORS = {"+", "-", "*", "/", "%"}
@@ -294,6 +300,105 @@ def normalize_generated_blocks(data, mermaid):
     return normalized_blocks
 
 
+def canonicalize_ai_block_references(data):
+    """Compile recoverable model aliases without changing structural selectors."""
+    if not isinstance(data, dict) or not isinstance(data.get("blocks"), list):
+        return data
+
+    canonical = copy.deepcopy(data)
+    available_bindings = set()
+    for block in canonical["blocks"]:
+        rubric = block.get("rubric") if isinstance(block, dict) else None
+        if not isinstance(rubric, dict):
+            continue
+
+        all_of = rubric.get("allOf")
+        if isinstance(all_of, list):
+            available_bindings = _canonicalize_ai_requirement_group(
+                all_of, available_bindings
+            )
+
+        alternatives = rubric.get("anyOf")
+        if not isinstance(alternatives, list) or not alternatives:
+            continue
+        branch_bindings = []
+        for alternative in alternatives:
+            group = alternative.get("allOf") if isinstance(alternative, dict) else None
+            if isinstance(group, list):
+                branch_bindings.append(
+                    _canonicalize_ai_requirement_group(group, available_bindings)
+                )
+        if branch_bindings:
+            available_bindings = set.intersection(*branch_bindings)
+    return canonical
+
+
+def _canonicalize_ai_requirement_group(requirements, available_bindings):
+    bindings = set(available_bindings)
+    local_node_bindings = [
+        requirement.get("bindNode")
+        for requirement in requirements
+        if isinstance(requirement, dict)
+        and isinstance(requirement.get("bindNode"), str)
+        and requirement["bindNode"].strip()
+    ]
+    node_bindings_to_declare = set(local_node_bindings)
+    ordered_requirements = sorted(
+        requirements,
+        key=lambda requirement: (
+            0
+            if isinstance(requirement, dict)
+            and requirement.get("bindNode") in node_bindings_to_declare
+            else 1
+        ),
+    )
+    requirements[:] = ordered_requirements
+    declared_local_nodes = []
+    for requirement in ordered_requirements:
+        if not isinstance(requirement, dict):
+            continue
+
+        for ref_field, bind_field in VALUE_REFERENCE_BIND_PAIRS:
+            ref_name = requirement.get(ref_field)
+            if (
+                isinstance(ref_name, str)
+                and ref_name.strip()
+                and ref_name not in bindings
+            ):
+                requirement.pop(ref_field, None)
+                requirement[bind_field] = ref_name
+
+        owner_ref = requirement.get("ownerRef")
+        if (
+            isinstance(owner_ref, str)
+            and owner_ref.strip()
+            and owner_ref not in bindings
+            and local_node_bindings
+        ):
+            requirement["ownerRef"] = (
+                declared_local_nodes[-1]
+                if declared_local_nodes
+                else local_node_bindings[0]
+            )
+
+        for field in OCCURRENCE_FIELDS - {"bindOccurrence"}:
+            ref_name = requirement.get(field)
+            if (
+                isinstance(ref_name, str)
+                and ref_name.strip()
+                and ref_name not in bindings
+            ):
+                requirement.pop(field, None)
+
+        for field in BINDING_FIELDS:
+            binding = requirement.get(field)
+            if isinstance(binding, str) and binding.strip():
+                bindings.add(binding)
+                if field == "bindNode":
+                    declared_local_nodes.append(binding)
+    return bindings
+
+
 def mermaid_shape_kinds(shape):
     normalized_shape = str(shape or "").strip()
     if normalized_shape.startswith("[/") and normalized_shape.endswith("/]"):
@@ -407,13 +512,8 @@ def explanation_from_source_range(explanation, reference_code):
             "block explanation source line range is outside referenceCode."
         )
 
-    first_line = start
-    last_line = end
+    first_line, last_line = _non_empty_explanation_line_range(source_lines, start, end)
     selected = source_lines[first_line - 1:last_line]
-    if not any(line.strip() for line in selected):
-        raise GeneratedPayloadError(
-            "block explanation source line range must contain non-empty code."
-        )
 
     return {
         "id": explanation.get("id"),
@@ -422,6 +522,34 @@ def explanation_from_source_range(explanation, reference_code):
         "sourceLines": list(range(first_line, last_line + 1)),
         "steps": explanation.get("steps"),
     }
+
+
+def _non_empty_explanation_line_range(source_lines, start, end):
+    first_line = start
+    last_line = end
+    while first_line <= last_line and not source_lines[first_line - 1].strip():
+        first_line += 1
+    while first_line <= last_line and not source_lines[last_line - 1].strip():
+        last_line -= 1
+    if first_line <= last_line:
+        return first_line, last_line
+
+    nearest_line = _nearest_non_empty_source_line(source_lines, start, end)
+    if nearest_line is None:
+        raise GeneratedPayloadError("referenceCode must contain non-empty source code.")
+    return nearest_line, nearest_line
+
+
+def _nearest_non_empty_source_line(source_lines, start, end):
+    maximum_distance = max(start - 1, len(source_lines) - end)
+    for distance in range(1, maximum_distance + 1):
+        previous = start - distance
+        if previous >= 1 and source_lines[previous - 1].strip():
+            return previous
+        following = end + distance
+        if following <= len(source_lines) and source_lines[following - 1].strip():
+            return following
+    return None
 
 
 def assemble_generated_payload(prompt, reference_code, mermaid, blocks, explanations):

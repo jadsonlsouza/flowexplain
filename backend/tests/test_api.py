@@ -1991,6 +1991,50 @@ def test_evaluator_lists_exercises_and_creates_and_lists_batch(client):
     assert batches.get_json()["batches"] == [created.get_json()["batch"]]
 
 
+def test_evaluator_deletes_only_the_selected_batch_and_its_review_data(client):
+    first_exercise = create_approved_exercise(client)
+    second_exercise = create_approved_exercise(client)
+    first_batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Remover", "exerciseIds": [first_exercise]},
+    ).get_json()["batch"]
+    second_batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Manter", "exerciseIds": [second_exercise]},
+    ).get_json()["batch"]
+    session = client.post(
+        "/api/evaluator/access",
+        json={"accessCode": first_batch["accessCode"], "reviewerName": "Ana"},
+    ).get_json()["session"]
+    client.put(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{first_exercise}",
+        json={"opinion": "OK"},
+    )
+
+    deleted = client.delete(f"/api/evaluator/batches/{first_batch['id']}")
+
+    assert deleted.status_code == 200
+    assert deleted.get_json()["deletedBatchId"] == first_batch["id"]
+    assert client.get(f"/api/evaluator/batches/{first_batch['id']}/export.csv").status_code == 404
+    assert client.get("/api/evaluator/exercises").get_json()["exercises"]
+    assert [batch["id"] for batch in client.get("/api/evaluator/batches").get_json()["batches"]] == [
+        second_batch["id"]
+    ]
+
+
+def test_evaluator_batch_delete_is_allowed_by_cors_preflight(client):
+    response = client.options(
+        "/api/evaluator/batches/batch-id",
+        headers={
+            "Origin": "http://127.0.0.1:5182",
+            "Access-Control-Request-Method": "DELETE",
+        },
+    )
+
+    assert response.status_code == 200
+    assert "DELETE" in response.headers["Access-Control-Allow-Methods"]
+
+
 def test_evaluator_access_resumes_name_and_progress_from_legacy_snapshot(client):
     store = client.application.extensions["exercise_store"]
     exercise_id = store.create_draft(legacy_sales_payload())

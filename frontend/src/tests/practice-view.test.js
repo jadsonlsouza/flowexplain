@@ -147,6 +147,29 @@ describe('App teacher workflow', () => {
     expect(wrapper.text()).toContain('Prática aberta: ex-1');
   });
 
+  it('opens the evaluator-only experience from the public hash link', async () => {
+    const previousHash = window.location.hash;
+    window.location.hash = '#/avaliar';
+    const wrapper = mount(App, {
+      global: {
+        stubs: {
+          EvaluatorAccessView: {
+            template: '<section data-testid="public-evaluator-access">Acesso do avaliador</section>',
+          },
+        },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="public-evaluator-access"]').text()).toContain('Acesso do avaliador');
+    expect(wrapper.find('.topnav').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Criar exercício');
+    expect(wrapper.text()).not.toContain('Importar questões');
+
+    wrapper.unmount();
+    window.location.hash = previousHash;
+  });
+
   it('shows the answer mode select in the navigation only while practicing', async () => {
     const wrapper = mount(App, {
       global: {

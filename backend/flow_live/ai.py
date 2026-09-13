@@ -26,20 +26,22 @@ rubric deve ser sempre um objeto JSON com allOf e anyOf. allOf contém requisito
 Cada requisito precisa usar exatamente um destes formatos:
 - ast_node: {"type":"ast_node","node":"While","bindNode":"sales_loop","afterRef":"first_read"}. node só pode ser If, While, For, FunctionDef, Return, Assign, AnnAssign, AugAssign ou Expr.
 - comparison: {"type":"comparison","name":"!=","constant":0,"variableBind":"sale","ownerRef":"sales_loop"}. name só pode ser ==, !=, <, <=, > ou >=. Toda comparison deve incluir constant, variableBind ou variableRef e ownerRef; use exatamente um entre variableBind e variableRef.
-- call: {"type":"call","name":"input","targetBind":"sale","bindOccurrence":"read_again","parentRef":"sales_loop","afterRef":"sum_step"}
+- call: {"type":"call","name":"input","targetBind":"sale","bindOccurrence":"first_read"}
 - assignment: {"type":"assignment","targetBind":"total","constant":0,"beforeRef":"sales_loop","outsideRef":"sales_loop"}
 - accumulation: {"type":"accumulation","targetRef":"total","sourceRef":"sale","operator":"+=","form":"augmented","bindOccurrence":"sum_step","parentRef":"sales_loop"}. form só pode ser augmented ou self_add; augmented usa operator += e self_add usa operator +.
 - operator: {"type":"operator","name":"+=","insideRef":"sales_loop"}. name só pode ser ==, !=, <, <=, >, >=, +, -, *, /, %, +=, -=, *=, /= ou %=.
 - output_text: {"type":"output_text","value":"Total","afterRef":"sales_loop","outsideRef":"sales_loop"}
 bindOccurrence e bindNode nomeiam a ocorrência de uma instrução. beforeRef e afterRef preservam a ordem lexical; insideRef exige descendência, parentRef exige o pai estrutural direto e outsideRef exige que a ocorrência esteja fora da estrutura referenciada.
-Toda referência Ref deve apontar para um Bind declarado em um bloco anterior, ou em um requisito anterior do mesmo grupo allOf. Nunca use referências futuras ou inventadas.
-Use Bind na primeira ocorrência e Ref somente nas ocorrências seguintes. Nunca envie o Bind e o Ref da mesma relação no mesmo requisito.
+Toda referência Ref deve apontar para um Bind declarado em um bloco anterior, ou em um requisito anterior do mesmo grupo allOf, copiando literalmente o nome desse Bind. Nunca use referências futuras ou inventadas.
+IDs Mermaid nunca são nomes de Bind ou Ref. Nomes de variáveis Python também não viram Ref antes de terem aparecido literalmente em um campo Bind.
+Use Bind na primeira ocorrência e Ref somente nas ocorrências seguintes. Em caso de dúvida, use Bind novamente com o mesmo nome. Nunca envie o Bind e o Ref da mesma relação no mesmo requisito.
+Campos opcionais beforeRef, afterRef, insideRef, parentRef e outsideRef devem ser null quando não houver um Bind anterior exato e necessário. Não invente um nome apenas para preencher esses campos.
 Toda condição de If, While ou For que compare uma variável com uma constante deve declarar primeiro o ast_node com bindNode e, imediatamente depois, a comparison com ownerRef apontando para esse bindNode. Uma comparison nunca pode aparecer isolada nem antes de seu proprietário.
 While, For e If nunca são equivalentes. == e != nunca são equivalentes. Os nomes das variáveis podem mudar, mas as relações de destino, origem, proprietário, ocorrência, ordem e escopo precisam permanecer consistentes por meio de Bind e Ref.
 Para comparações entre uma variável e uma constante, name deve ser o operador normalizado do ponto de vista da variável: 0 < x usa name >, enquanto x < 0 usa name <.
 Exemplo completo de rubrica para o ciclo de vendas:
 {"allOf":[{"type":"ast_node","node":"While","bindNode":"sales_loop"},{"type":"comparison","name":"!=","constant":0,"variableBind":"sale","ownerRef":"sales_loop"}],"anyOf":[]}
-Para a soma das vendas, declare as formas exatas como alternativas completas: {"allOf":[{"type":"assignment","targetBind":"total","constant":0,"beforeRef":"sales_loop","outsideRef":"sales_loop"},{"type":"call","name":"input","targetRef":"sale","parentRef":"sales_loop","afterRef":"sum_step"}],"anyOf":[{"allOf":[{"type":"accumulation","targetRef":"total","sourceRef":"sale","operator":"+=","form":"augmented","bindOccurrence":"sum_step","parentRef":"sales_loop"}]},{"allOf":[{"type":"accumulation","targetRef":"total","sourceRef":"sale","operator":"+","form":"self_add","bindOccurrence":"sum_step","parentRef":"sales_loop"}]}]}
+Para a soma das vendas, declare as formas exatas como alternativas completas sem referências futuras: {"allOf":[{"type":"assignment","targetBind":"total","constant":0,"beforeRef":"sales_loop","outsideRef":"sales_loop"}],"anyOf":[{"allOf":[{"type":"accumulation","targetRef":"total","sourceRef":"sale","operator":"+=","form":"augmented","bindOccurrence":"sum_step","parentRef":"sales_loop"},{"type":"call","name":"input","targetRef":"sale","parentRef":"sales_loop","afterRef":"sum_step"}]},{"allOf":[{"type":"accumulation","targetRef":"total","sourceRef":"sale","operator":"+","form":"self_add","bindOccurrence":"sum_step","parentRef":"sales_loop"},{"type":"call","name":"input","targetRef":"sale","parentRef":"sales_loop","afterRef":"sum_step"}]}]}
 Um bloco não pode usar uma chamada, atribuição ou comparação genérica isolada quando o código gabarito fornece estrutura, operandos, escopo ou relações entre variáveis.
 Todo bloco Mermaid que não seja Início ou Fim deve ter pelo menos um requisito estrutural válido em allOf ou em um grupo allOf de anyOf. Nunca retorne rubric como texto, lista solta, acceptedEvidence ou explicação.
 """.strip()
@@ -227,6 +229,7 @@ RUBRIC_BLOCKS_RESPONSE_FORMAT = {
                         "allOf": {
                             "type": "array",
                             "items": {"$ref": "#/$defs/requirement"},
+                            "minItems": 1,
                         },
                         "anyOf": {
                             "type": "array",
@@ -371,6 +374,8 @@ CONTRATO ESTRUTURAL
 AUTOVERIFICAÇÃO SILENCIOSA ANTES DE RESPONDER
 - Compare a lista final com nodes: deve haver exatamente um bloco para cada nó recebido, na mesma ordem.
 - Percorra os blocos e requisitos em ordem e mantenha uma tabela mental de Bind já declarados; todo campo terminado em Ref deve apontar somente para essa tabela.
+- Nunca use o id Mermaid (como A, D ou E), o texto do nó ou um nome traduzido como Ref. Um Ref deve ser cópia literal de um Bind anterior.
+- Se uma relação de ordem ou escopo não puder apontar para um Bind anterior exato, devolva null nesse campo opcional.
 - Confirme que o próprio referenceCode satisfaz todos os itens de allOf e pelo menos um grupo completo de anyOf.
 - Confirme que While, For e If, os operadores, as constantes, a ordem e o escopo correspondem exatamente ao código gabarito.
 - Confirme que augmented usa += e self_add usa +.
@@ -458,6 +463,7 @@ Priorize o raciocínio da solução: decomposição do problema, reconhecimento 
 Use linguagem didática, progressiva e concreta. Pode citar nomes, expressões e linhas do código gabarito.
 Para cada ID recebido, retorne summary, sourceStartLine, sourceEndLine e steps.
 sourceStartLine e sourceEndLine são linhas 1-indexadas do código numerado e devem delimitar o menor trecho contínuo que implementa o bloco.
+Nunca escolha uma linha vazia. O início e o fim do intervalo devem apontar para linhas que contenham código; inclua linhas vazias internas somente quando fizerem parte do trecho contínuo necessário.
 Não retorne pythonSnippet nem sourceLines: o serviço extrai o trecho literal diretamente do código gabarito usando o intervalo informado.
 steps deve conter de 1 a 5 strings não vazias.
 terminalExplanation deve conter apenas summary e steps; seus steps devem conter de 1 a 4 strings não vazias.
@@ -475,7 +481,7 @@ Se algum item falhar, corrija internamente antes de emitir o único JSON final. 
         "prompt": prompt,
         "referenceCode": reference_code,
         "numberedReferenceCode": "\n".join(
-            f"{line_number}: {line}"
+            f"{line_number}: {line if line.strip() else '[linha vazia - não use]'}"
             for line_number, line in enumerate(str(reference_code or "").splitlines(), start=1)
         ),
         "mermaid": mermaid,
