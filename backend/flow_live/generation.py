@@ -39,7 +39,7 @@ def generate_complete_exercise(generator, prompt, reference_code, subject, examp
 
     mermaid = _generate_mermaid(generator, prompt, reference_code, normalized_subject)
     blocks = _generate_blocks(generator, prompt, reference_code, normalized_subject, mermaid)
-    explanations = _generate_explanations(generator, reference_code, mermaid, blocks)
+    explanations = _generate_explanations(generator, prompt, reference_code, mermaid, blocks)
 
     try:
         assembled = assemble_generated_payload(
@@ -93,10 +93,11 @@ def _generate_blocks(generator, prompt, reference_code, subject, mermaid):
         raise GenerationStageError("blocos e critérios", str(error)) from error
 
 
-def _generate_explanations(generator, reference_code, mermaid, blocks):
+def _generate_explanations(generator, prompt, reference_code, mermaid, blocks):
     generated = _call_stage(
         "explicações",
         generator.generate_explanations,
+        prompt,
         reference_code,
         mermaid,
         blocks,

@@ -63,8 +63,18 @@ onMounted(load);
       </label>
       <div class="selection-list">
         <label v-for="exercise in exercises" :key="exercise.id" class="selection-row">
-          <input v-model="selectedIds" :data-testid="`evaluator-exercise-${exercise.id}`" type="checkbox" :value="exercise.id" />
-          <span><strong>{{ exercise.title }}</strong><small>{{ exercise.subject?.name || 'Sem assunto' }}</small></span>
+          <input
+            v-model="selectedIds"
+            :data-testid="`evaluator-exercise-${exercise.id}`"
+            type="checkbox"
+            :value="exercise.id"
+            :disabled="!exercise.canonicalExplanationAvailable"
+          />
+          <span>
+            <strong>{{ exercise.title }}</strong>
+            <small>{{ exercise.subject?.name || exercise.subjectName || 'Sem assunto' }}</small>
+            <small v-if="!exercise.canonicalExplanationAvailable">Gere novamente para incluir as explicações.</small>
+          </span>
         </label>
         <p v-if="!loading && !exercises.length" class="muted">Nenhuma questão aprovada com fluxograma disponível.</p>
       </div>

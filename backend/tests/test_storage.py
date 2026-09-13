@@ -398,6 +398,7 @@ def test_block_reviews_are_idempotent_and_gate_question_completion(tmp_path, mon
         store.complete_evaluator_question(session["id"], exercise_id)
 
     store.save_evaluator_block_review(session["id"], exercise_id, "sum_even", "partial", "Ajustar o texto")
+    store.save_evaluator_block_review(session["id"], exercise_id, "__terminal__", "correct", "Fim coerente")
     completion = store.complete_evaluator_question(session["id"], exercise_id)
     progress = store.get_evaluator_session_progress(session["id"])
 
@@ -418,10 +419,40 @@ def test_block_reviews_are_idempotent_and_gate_question_completion(tmp_path, mon
             "observation": "Ajustar o texto",
             "updatedAt": "2026-09-07T12:08:00+00:00",
         },
+        {
+            "blockId": "__terminal__",
+            "decision": "correct",
+            "isCorrect": True,
+            "observation": "Fim coerente",
+            "updatedAt": "2026-09-07T12:09:00+00:00",
+        },
     ]
     assert completion["nextQuestionId"] is None
     assert progress["firstUncompletedQuestionId"] is None
     assert progress["session"]["status"] == "completed"
+
+
+def test_terminal_explanation_is_included_in_evaluator_steps_and_completion_gate(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = create_approved_exercise(store)
+    batch = store.create_evaluator_batch("Lote", [exercise_id])
+    session = store.open_evaluator_session(batch["accessCode"], "Ana")
+
+    progress = store.get_evaluator_session_progress(session["id"])
+
+    assert progress["questions"][0]["reviewBlocks"][-1]["id"] == "__terminal__"
+    assert progress["questions"][0]["reviewBlocks"][-1]["explanation"]["pythonSnippet"]
+
+    store.save_evaluator_general_review(session["id"], exercise_id, "Fluxo completo.")
+    store.save_evaluator_block_review(session["id"], exercise_id, "read_number", "correct", "")
+    store.save_evaluator_block_review(session["id"], exercise_id, "sum_even", "correct", "")
+    with pytest.raises(ValueError, match="every snapshot block"):
+        store.complete_evaluator_question(session["id"], exercise_id)
+
+    store.save_evaluator_block_review(session["id"], exercise_id, "__terminal__", "correct", "")
+    completion = store.complete_evaluator_question(session["id"], exercise_id)
+
+    assert completion["nextQuestionId"] is None
 
 
 def test_export_evaluator_batch_includes_two_reviewers_and_unanswered_blocks(tmp_path):
@@ -435,9 +466,9 @@ def test_export_evaluator_batch_includes_two_reviewers_and_unanswered_blocks(tmp
 
     rows = store.export_evaluator_batch(batch["id"])
 
-    assert len(rows) == 4
+    assert len(rows) == 6
     assert {row["reviewerName"] for row in rows} == {"Ana", "Bruno"}
-    assert {row["blockId"] for row in rows} == {"read_number", "sum_even"}
+    assert {row["blockId"] for row in rows} == {"read_number", "sum_even", "__terminal__"}
     answered = next(row for row in rows if row["reviewerName"] == "Ana" and row["blockId"] == "read_number")
     assert answered["batchId"] == batch["id"]
     assert answered["batchName"] == "Lote"

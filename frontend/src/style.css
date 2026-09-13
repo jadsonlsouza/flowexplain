@@ -463,6 +463,31 @@ pre,
   line-height: 1.5;
 }
 
+.canonical-guide__content {
+  display: grid;
+  gap: 14px;
+}
+
+.canonical-guide__content h3,
+.explanation-part h3 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+}
+
+.canonical-guide__content p,
+.explanation-part p {
+  margin: 0;
+}
+
+.canonical-guide__navigation {
+  justify-content: space-between;
+}
+
+.explanation-part {
+  display: grid;
+  gap: 4px;
+}
+
 .output-box,
 .feedback-box {
   min-height: 120px;

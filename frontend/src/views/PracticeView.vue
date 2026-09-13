@@ -54,6 +54,7 @@ const blockExplanationLoading = ref(false);
 const explainedBlockId = ref('');
 const running = ref(false);
 const activeNode = ref(null);
+const canonicalStepIndex = ref(0);
 const validation = ref({
   completedBlockIds: [],
   completedNodeIds: [],
@@ -102,6 +103,37 @@ const selectedBlockState = computed(() => {
   }
   return 'pending';
 });
+const canonicalSteps = computed(() => {
+  const blockSteps = (exercise.value?.blocks || [])
+    .filter((block) => block?.explanation)
+    .map((block) => ({
+      id: block.id,
+      mermaidNodeId: block.mermaidNodeId,
+      label: block.label,
+      explanation: block.explanation,
+    }));
+  if (exercise.value?.terminalExplanation) {
+    blockSteps.push({
+      id: '__terminal__',
+      mermaidNodeId: findTerminalNodeId(exercise.value.mermaid),
+      label: 'Fim',
+      explanation: {
+        ...exercise.value.terminalExplanation,
+        pythonSnippet: exercise.value.terminalExplanation.finalAnswer,
+      },
+    });
+  }
+  return blockSteps;
+});
+const canonicalStep = computed(() => canonicalSteps.value[canonicalStepIndex.value] || null);
+
+function findTerminalNodeId(mermaid) {
+  const terminalIds = String(mermaid || '')
+    .split('\n')
+    .map((line) => line.match(/^\s*([A-Za-z][\w-]*)\s*\(\[/)?.[1])
+    .filter(Boolean);
+  return terminalIds.at(-1) || '';
+}
 
 function keepProgressWithError(message) {
   validation.value = {
@@ -116,6 +148,7 @@ onMounted(async () => {
     syntaxOk: true,
     facts: [],
   });
+  showCanonicalStep(0);
   emit('answer-modes', availableAnswerModes.value);
 });
 
@@ -265,11 +298,27 @@ function selectReferenceNode(node) {
   const previousNodeId = String(activeNode.value?.nodeId || '');
 
   activeNode.value = node;
+  const stepIndex = canonicalSteps.value.findIndex(
+    (step) => String(step.mermaidNodeId) === nextNodeId,
+  );
+  if (stepIndex >= 0) {
+    canonicalStepIndex.value = stepIndex;
+  }
   blockExplanationError.value = '';
   if (nextNodeId !== previousNodeId) {
     blockExplanation.value = '';
     explainedBlockId.value = '';
   }
+}
+
+function showCanonicalStep(index) {
+  if (!canonicalSteps.value.length) return;
+  canonicalStepIndex.value = Math.max(0, Math.min(index, canonicalSteps.value.length - 1));
+  const step = canonicalSteps.value[canonicalStepIndex.value];
+  activeNode.value = step.mermaidNodeId ? { nodeId: step.mermaidNodeId } : null;
+  blockExplanation.value = '';
+  blockExplanationError.value = '';
+  explainedBlockId.value = '';
 }
 
 async function requestBlockExplanation() {
@@ -279,18 +328,22 @@ async function requestBlockExplanation() {
 
   blockExplanationError.value = '';
   blockExplanationLoading.value = true;
+  const requestedBlockId = selectedBlock.value.id;
 
   try {
     const response = await props.api.requestBlockExplanation(
       exercise.value.id,
-      selectedBlock.value.id,
+      requestedBlockId,
       {
         studentCode: studentCode.value,
         blockState: selectedBlockState.value,
       },
     );
+    if (selectedBlock.value?.id !== requestedBlockId) {
+      return;
+    }
     blockExplanation.value = response.explanation;
-    explainedBlockId.value = selectedBlock.value.id;
+    explainedBlockId.value = requestedBlockId;
   } catch (_err) {
     blockExplanation.value = '';
     explainedBlockId.value = '';
@@ -370,21 +423,46 @@ onBeforeUnmount(() => {
           @node-click="selectReferenceNode"
         />
       </div>
-      <section v-if="selectedBlock" class="block-explanation-panel" aria-live="polite">
+      <section
+        v-if="canonicalStep || selectedBlock"
+        data-testid="canonical-explanation"
+        class="block-explanation-panel canonical-guide"
+        aria-live="polite"
+      >
         <div class="block-explanation-panel__header">
-          <strong>{{ selectedBlock.label }}</strong>
+          <div>
+            <p v-if="canonicalStep" class="eyebrow">Passo {{ canonicalStepIndex + 1 }} de {{ canonicalSteps.length }}</p>
+            <strong>{{ canonicalStep?.label || selectedBlock?.label }}</strong>
+          </div>
           <button
+            v-if="selectedBlock"
             data-testid="explain-block-button"
             class="button secondary"
             type="button"
             :disabled="blockExplanationLoading"
             @click="requestBlockExplanation"
           >
-            {{ blockExplanationLoading ? 'Explicando...' : 'Explicar bloco' }}
+            {{ blockExplanationLoading ? 'Explicando...' : 'Relacionar ao meu código' }}
           </button>
         </div>
+        <div v-if="canonicalStep" class="canonical-guide__content">
+          <div>
+            <h3>O que este passo resolve</h3>
+            <p>{{ canonicalStep.explanation.summary }}</p>
+          </div>
+          <div v-if="canonicalStep.explanation.pythonSnippet">
+            <h3>Trecho do gabarito</h3>
+            <pre data-testid="canonical-python-snippet" class="reference-code">{{ canonicalStep.explanation.pythonSnippet }}</pre>
+          </div>
+          <div>
+            <h3>Passo a passo</h3>
+            <ol class="explanation-steps">
+              <li v-for="step in canonicalStep.explanation.steps || []" :key="step">{{ step }}</li>
+            </ol>
+          </div>
+        </div>
         <p
-          v-if="explainedBlockId === selectedBlock.id && blockExplanation"
+          v-if="explainedBlockId === selectedBlock?.id && blockExplanation"
           data-testid="block-explanation"
           class="block-explanation-panel__text"
         >
@@ -397,6 +475,26 @@ onBeforeUnmount(() => {
         >
           {{ blockExplanationError }}
         </p>
+        <div v-if="canonicalStep" class="button-row canonical-guide__navigation">
+          <button
+            data-testid="canonical-previous"
+            class="button secondary"
+            type="button"
+            :disabled="canonicalStepIndex === 0"
+            @click="showCanonicalStep(canonicalStepIndex - 1)"
+          >
+            Anterior
+          </button>
+          <button
+            data-testid="canonical-next"
+            class="button primary"
+            type="button"
+            :disabled="canonicalStepIndex === canonicalSteps.length - 1"
+            @click="showCanonicalStep(canonicalStepIndex + 1)"
+          >
+            Próximo
+          </button>
+        </div>
       </section>
       <p v-if="validation.error" class="status status-error">{{ validation.error }}</p>
     </aside>

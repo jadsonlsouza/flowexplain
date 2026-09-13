@@ -50,7 +50,7 @@ Introduce a staged generator interface used by both `POST /api/exercises/drafts`
 
 1. `generate_mermaid(prompt, reference_code, subject)` returns Mermaid JSON.
 2. `generate_blocks(prompt, reference_code, subject, mermaid)` returns block metadata and rubrics.
-3. `generate_explanations(reference_code, mermaid, blocks)` returns explanations.
+3. `generate_explanations(prompt, reference_code, mermaid, blocks)` returns explanations.
 4. A coordinator assembles and validates the final existing exercise payload before storage.
 
 `OpenAIAssistantService` implements the three model calls. Existing test generators can retain `generate_exercise` as a compatibility fallback while tests migrate to explicit staged fixtures.

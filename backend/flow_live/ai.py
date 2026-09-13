@@ -45,7 +45,7 @@ Todo bloco Mermaid que não seja Início ou Fim deve ter pelo menos um requisito
 """.strip()
 
 
-_NULLABLE_STRING = {"type": ["string", "null"]}
+_NULLABLE_STRING = {"type": ["string", "null"], "minLength": 1}
 _NULLABLE_CONSTANT = {"type": ["string", "number", "boolean", "null"]}
 _OCCURRENCE_FIELDS = (
     "bindOccurrence",
@@ -55,6 +55,16 @@ _OCCURRENCE_FIELDS = (
     "beforeRef",
     "afterRef",
 )
+_REFERENCE_STRING_FIELDS = set(_OCCURRENCE_FIELDS) | {
+    "bindNode",
+    "variableBind",
+    "variableRef",
+    "ownerRef",
+    "targetBind",
+    "targetRef",
+    "sourceBind",
+    "sourceRef",
+}
 
 
 def _rubric_requirement_schema():
@@ -98,6 +108,10 @@ def _rubric_requirement_schema():
         )
         variant_properties["type"] = {"type": "string", "enum": [requirement_type]}
         variant_properties.update(overrides)
+        for field in _REFERENCE_STRING_FIELDS:
+            field_schema = variant_properties.get(field, {})
+            if field_schema.get("type") == "string":
+                field_schema.setdefault("minLength", 1)
         return {
             "type": "object",
             "properties": variant_properties,
@@ -376,28 +390,94 @@ Se algum item falhar, corrija internamente antes de emitir o único JSON final. 
     ]
 
 
-def build_explanation_generation_messages(reference_code, mermaid, blocks):
+def build_explanation_response_format(blocks, reference_code):
+    line_count = max(1, len(str(reference_code or "").splitlines()))
+    explanation_schema = {
+        "type": "object",
+        "properties": {
+            "summary": {"type": "string", "minLength": 1},
+            "sourceStartLine": {"type": "integer", "minimum": 1, "maximum": line_count},
+            "sourceEndLine": {"type": "integer", "minimum": 1, "maximum": line_count},
+            "steps": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1},
+                "minItems": 1,
+                "maxItems": 5,
+            },
+        },
+        "required": ["summary", "sourceStartLine", "sourceEndLine", "steps"],
+        "additionalProperties": False,
+    }
+    block_ids = [str(block.get("id") or "").strip() for block in blocks]
+    explanations_properties = {
+        block_id: explanation_schema for block_id in block_ids if block_id
+    }
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "canonical_block_explanations",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "explanations": {
+                        "type": "object",
+                        "properties": explanations_properties,
+                        "required": list(explanations_properties),
+                        "additionalProperties": False,
+                    },
+                    "terminalExplanation": {
+                        "type": "object",
+                        "properties": {
+                            "summary": {"type": "string", "minLength": 1},
+                            "steps": {
+                                "type": "array",
+                                "items": {"type": "string", "minLength": 1},
+                                "minItems": 1,
+                                "maxItems": 4,
+                            },
+                        },
+                        "required": ["summary", "steps"],
+                        "additionalProperties": False,
+                    },
+                },
+                "required": ["explanations", "terminalExplanation"],
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+def build_explanation_generation_messages(prompt, reference_code, mermaid, blocks):
     system = """
-Você é um tutor de programação Python e gerador de explicações canônicas.
+Você é um professor de Pensamento Computacional e programação Python.
 Responda exclusivamente com JSON válido contendo apenas explanations e terminalExplanation.
-Cada explicação deve ter id, summary, pythonSnippet, sourceLines e steps.
-Retorne exatamente uma explicação para cada id recebido, sem adicionar, remover ou alterar IDs.
-summary deve ser não vazio. pythonSnippet deve ser um trecho literal, contínuo e não vazio do código-fonte recebido.
-sourceLines deve ser uma lista ordenada e não vazia de linhas 1-indexadas que cubra exatamente pythonSnippet.
+Cada explicação deve explicar como o bloco contribui para a resolução do problema descrito no enunciado.
+Mostre o objetivo do passo, quais dados ele recebe ou transforma, por que ele é necessário e como se conecta ao passo anterior e ao próximo.
+Priorize o raciocínio da solução: decomposição do problema, reconhecimento de padrões, abstração e construção do algoritmo. Explique a sintaxe Python como apoio, não como foco exclusivo.
+Use linguagem didática, progressiva e concreta. Pode citar nomes, expressões e linhas do código gabarito.
+Para cada ID recebido, retorne summary, sourceStartLine, sourceEndLine e steps.
+sourceStartLine e sourceEndLine são linhas 1-indexadas do código numerado e devem delimitar o menor trecho contínuo que implementa o bloco.
+Não retorne pythonSnippet nem sourceLines: o serviço extrai o trecho literal diretamente do código gabarito usando o intervalo informado.
 steps deve conter de 1 a 5 strings não vazias.
 terminalExplanation deve conter apenas summary e steps; seus steps devem conter de 1 a 4 strings não vazias.
-Snippets devem ser copiados literalmente do código-fonte e cada referência de linha deve apontar para essas linhas.
-A resposta final é derivada localmente pelo serviço a partir do Python de referência e não deve ser fornecida.
+Na explicação terminal, descreva como a solução conclui o problema e produz a resposta final. A resposta e o código final são derivados localmente do gabarito e não devem ser fornecidos.
 
 AUTOVERIFICAÇÃO SILENCIOSA ANTES DE RESPONDER
-- Confirme que existe exatamente uma explicação para cada id recebido, na mesma ordem.
-- Confira cada pythonSnippet caractere por caractere no referenceCode e recalcule suas sourceLines a partir de 1.
+- Confirme que existe exatamente uma explicação para cada id recebido.
+- Confira se os intervalos existem no código numerado e correspondem ao papel do bloco.
+- Confirme que cada explicação está vinculada simultaneamente ao enunciado, ao fluxograma e ao código gabarito.
 - Confirme que cada lista steps possui entre 1 e 5 itens e que terminalExplanation possui entre 1 e 4.
-- Confirme que não há IDs extras, campos extras em terminalExplanation ou resposta final inventada.
+- Confirme que não há IDs extras, pythonSnippet, sourceLines ou resposta final inventada.
 Se algum item falhar, corrija internamente antes de emitir o único JSON final. Não descreva essa verificação.
 """.strip()
     user = {
+        "prompt": prompt,
         "referenceCode": reference_code,
+        "numberedReferenceCode": "\n".join(
+            f"{line_number}: {line}"
+            for line_number, line in enumerate(str(reference_code or "").splitlines(), start=1)
+        ),
         "mermaid": mermaid,
         "blocks": blocks,
     }
@@ -880,13 +960,13 @@ class OpenAIAssistantService:
         )
         return json.loads(response.choices[0].message.content)
 
-    def generate_explanations(self, reference_code, mermaid, blocks):
+    def generate_explanations(self, prompt, reference_code, mermaid, blocks):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
         response = self.client.chat.completions.create(
             model=self.model,
-            response_format={"type": "json_object"},
-            messages=build_explanation_generation_messages(reference_code, mermaid, blocks),
+            response_format=build_explanation_response_format(blocks, reference_code),
+            messages=build_explanation_generation_messages(prompt, reference_code, mermaid, blocks),
             temperature=0,
         )
         return json.loads(response.choices[0].message.content)

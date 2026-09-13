@@ -7,6 +7,7 @@ from flow_live.ai import (
     MissingAIConfiguration,
     OpenAIAssistantService,
     build_exercise_generation_messages,
+    build_explanation_generation_messages,
     build_natural_language_evaluation_messages,
     build_rubric_upgrade_messages,
     build_student_flow_messages,
@@ -144,16 +145,16 @@ def test_explanation_generation_messages_include_fixed_code_and_blocks_without_f
     reference_code = "note = int(input())\nresult = note * 2\nprint(result)"
     blocks = staged_blocks_fixture()
     messages = ai.build_explanation_generation_messages(
-        reference_code, staged_mermaid_fixture(), blocks
+        "Leia uma nota e informe o dobro.", reference_code, staged_mermaid_fixture(), blocks
     )
 
     system_prompt = messages[0]["content"]
     user_payload = json.loads(messages[1]["content"])
 
-    assert "pythonSnippet" in system_prompt
-    assert "sourceLines" in system_prompt
-    assert "copiados literalmente do código-fonte" in system_prompt
-    assert "resposta final é derivada localmente" in system_prompt
+    assert "sourceStartLine" in system_prompt
+    assert "sourceEndLine" in system_prompt
+    assert "extrai o trecho literal diretamente" in system_prompt
+    assert "derivados localmente" in system_prompt
     assert "finalAnswer" not in system_prompt
     assert user_payload["referenceCode"] == reference_code
     assert user_payload["mermaid"] == staged_mermaid_fixture()
@@ -516,7 +517,7 @@ def test_openai_service_parses_each_staged_generation_response_as_json():
         ),
         (
             "generate_explanations",
-            ("note = int(input())", mermaid, blocks),
+            ("Leia uma nota.", "note = int(input())", mermaid, blocks),
             staged_explanations_fixture(),
         ),
         (
@@ -552,7 +553,7 @@ def test_openai_service_parses_each_staged_generation_response_as_json():
 
         assert payload == expected_payload
         response_format = client.chat.completions.calls[0]["response_format"]
-        if method_name == "generate_blocks":
+        if method_name in {"generate_blocks", "generate_explanations"}:
             assert response_format["type"] == "json_schema"
             assert response_format["json_schema"]["strict"] is True
         else:
@@ -594,7 +595,7 @@ def test_rubric_generation_uses_strict_structured_output(method_name):
         properties = variant["properties"]
         assert variant["additionalProperties"] is False
         assert set(variant["required"]) == set(properties)
-        assert properties["ownerRef"] == {"type": "string"}
+        assert properties["ownerRef"] == {"type": "string", "minLength": 1}
         assert "constant" in variant["required"]
         assert {properties["variableBind"]["type"], properties["variableRef"]["type"]} == {
             "string",
@@ -630,6 +631,82 @@ def test_structured_rubric_schema_forces_incompatible_fields_to_null():
     )
     assert ast_node_variant["properties"]["variableBind"] == {"type": "null"}
     assert ast_node_variant["properties"]["targetBind"] == {"type": "null"}
+
+
+def test_structured_rubric_schema_rejects_empty_reference_strings():
+    requirement_schema = ai.RUBRIC_BLOCKS_RESPONSE_FORMAT["json_schema"]["schema"]["$defs"][
+        "requirement"
+    ]
+    accumulation_variants = [
+        variant
+        for variant in requirement_schema["anyOf"]
+        if variant["properties"]["type"]["enum"] == ["accumulation"]
+    ]
+
+    source_ref_variants = [
+        variant for variant in accumulation_variants
+        if variant["properties"]["sourceRef"].get("type") == "string"
+    ]
+
+    assert source_ref_variants
+    assert all(
+        variant["properties"]["sourceRef"]["minLength"] == 1
+        for variant in source_ref_variants
+    )
+
+
+def test_explanation_messages_ground_each_step_in_problem_and_numbered_reference_code():
+    messages = build_explanation_generation_messages(
+        "Leia uma nota e informe o dobro.",
+        "nota = int(input())\nresultado = nota * 2\nprint(resultado)",
+        staged_mermaid_fixture(),
+        staged_blocks_fixture(),
+    )
+
+    system_prompt = messages[0]["content"]
+    user_payload = json.loads(messages[1]["content"])
+
+    assert "Pensamento Computacional" in system_prompt
+    assert "resolução do problema" in system_prompt
+    assert "sourceStartLine" in system_prompt
+    assert "Não retorne pythonSnippet" in system_prompt
+    assert user_payload["prompt"] == "Leia uma nota e informe o dobro."
+    assert user_payload["numberedReferenceCode"].startswith("1: nota = int(input())")
+
+
+def test_explanation_generation_uses_strict_schema_with_every_block_id():
+    blocks = staged_blocks_fixture()
+    payload = {
+        "explanations": {
+            block["id"]: {
+                "summary": "Explicação.",
+                "sourceStartLine": 1,
+                "sourceEndLine": 1,
+                "steps": ["Passo."],
+            }
+            for block in blocks
+        },
+        "terminalExplanation": {
+            "summary": "Conclusão.",
+            "steps": ["Fim."],
+        },
+    }
+    client = FakeClient(json.dumps(payload))
+    service = OpenAIAssistantService(api_key="test", model="gpt-4o", client=client)
+
+    assert service.generate_explanations(
+        "Leia uma nota.",
+        "note = int(input())\nprint(note)",
+        staged_mermaid_fixture(),
+        blocks,
+    ) == payload
+
+    response_format = client.chat.completions.calls[0]["response_format"]
+    explanation_schema = response_format["json_schema"]["schema"]["properties"]["explanations"]
+    assert response_format["type"] == "json_schema"
+    assert response_format["json_schema"]["strict"] is True
+    assert explanation_schema["required"] == ["read_note", "calculate_result"]
+    assert explanation_schema["additionalProperties"] is False
 
 
 def test_openai_service_requests_short_block_explanation():

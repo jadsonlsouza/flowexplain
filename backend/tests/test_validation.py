@@ -221,6 +221,15 @@ def test_normalize_generated_explanations_derives_terminal_output_from_reference
     assert normalized["terminalExplanation"]["sourceLines"] == [2]
 
 
+def test_terminal_explanation_falls_back_to_complete_reference_code_without_final_print():
+    reference_code = "def dobro(valor):\n    return valor * 2"
+
+    final_answer, source_lines = extract_terminal_final_answer(reference_code)
+
+    assert final_answer == reference_code
+    assert source_lines == [1, 2]
+
+
 def test_normalize_generated_explanations_requires_an_entry_for_each_finalized_block():
     payload = valid_payload()
     blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, payload["mermaid"])
@@ -242,6 +251,84 @@ def test_normalize_generated_explanations_accepts_concise_single_step_explanatio
 
     assert normalized["explanations"][0]["steps"] == ["Lê e converte o valor informado."]
     assert normalized["terminalExplanation"]["steps"] == ["Exibe o resultado final."]
+
+
+def test_normalize_generated_explanations_derives_exact_snippet_from_line_range():
+    payload = valid_payload()
+    blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, payload["mermaid"])
+    generated = {
+        "explanations": {
+            "read_number": {
+                "summary": "Obtém o dado necessário para resolver o problema.",
+                "sourceStartLine": 1,
+                "sourceEndLine": 1,
+                "steps": ["Recebe o valor e o prepara para os próximos passos."],
+            },
+            "calculate_double": {
+                "summary": "Transforma o valor conforme o objetivo do enunciado.",
+                "sourceStartLine": 2,
+                "sourceEndLine": 2,
+                "steps": ["Usa o valor lido para calcular o resultado solicitado."],
+            },
+            "show_result": {
+                "summary": "Comunica ao usuário a resposta calculada.",
+                "sourceStartLine": 2,
+                "sourceEndLine": 2,
+                "steps": ["Apresenta o resultado final do problema."],
+            },
+        },
+        "terminalExplanation": {
+            "summary": "Conclui a resolução depois de produzir a resposta.",
+            "steps": ["Encerra o fluxo após a saída final."],
+        },
+    }
+
+    normalized = normalize_generated_explanations(generated, blocks, payload["referenceCode"])
+
+    assert normalized["explanations"][0]["pythonSnippet"] == "n = int(input())"
+    assert normalized["explanations"][0]["sourceLines"] == [1]
+    assert normalized["explanations"][1]["pythonSnippet"] == "print(n * 2)"
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "message"),
+    [
+        (2, 1, "sourceStartLine must not be after sourceEndLine"),
+        (0, 1, "source line range is outside referenceCode"),
+        (1, 9, "source line range is outside referenceCode"),
+    ],
+)
+def test_explanation_source_ranges_are_rejected_instead_of_repaired(start, end, message):
+    payload = valid_payload()
+    blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, payload["mermaid"])
+    generated = {
+        "explanations": {
+            block["id"]: {
+                "summary": "Explica o papel do passo.",
+                "sourceStartLine": start,
+                "sourceEndLine": end,
+                "steps": ["Relaciona o passo ao problema."],
+            }
+            for block in blocks
+        },
+        "terminalExplanation": {"summary": "Conclui.", "steps": ["Finaliza."]},
+    }
+
+    with pytest.raises(GeneratedPayloadError, match=message):
+        normalize_generated_explanations(generated, blocks, payload["referenceCode"])
+
+
+def test_normalize_generated_mermaid_ignores_node_like_text_inside_quoted_labels():
+    mermaid = (
+        'flowchart TD\nA(["Início"])\n'
+        'B[/"Ler comentário (sim ou não) e nota (1 a 5)"/]\n'
+        'C["Processar valor principal (sem nó extra)"]\nD(["Fim"])\n'
+        'A --> B\nB --> C\nC --> D'
+    )
+
+    normalized = normalize_generated_mermaid({"mermaid": mermaid})
+
+    assert extract_mermaid_node_ids(normalized) == {"A", "B", "C", "D"}
 
 
 def test_assemble_generated_payload_remains_compatible_with_legacy_normalization():

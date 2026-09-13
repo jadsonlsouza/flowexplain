@@ -1060,6 +1060,137 @@ describe('PracticeView', () => {
     expect(wrapper.findComponent(StudentFlowPanel).props('studentCode')).toBe('print(10)');
   });
 
+  it('guides the student through generated block explanations and highlights each node', async () => {
+    const guidedExercise = {
+      ...exercise,
+      mermaid: 'flowchart TD\nB[/"Ler número"/]\nC["Calcular dobro"]\nD(["Fim"])\nB --> C\nC --> D',
+      blocks: [
+        {
+          ...exercise.blocks[0],
+          explanation: {
+            summary: 'Obtém o dado necessário para começar a resolução.',
+            pythonSnippet: 'numero = int(input())',
+            sourceLines: [1],
+            steps: ['Recebe o valor que será transformado pelo algoritmo.'],
+          },
+        },
+        {
+          id: 'double',
+          mermaidNodeId: 'C',
+          label: 'Calcular dobro',
+          kind: 'process',
+          rubric: { allOf: [{ type: 'operator', name: '*' }], anyOf: [] },
+          hint: 'Transforme o valor.',
+          explanation: {
+            summary: 'Transforma a entrada para atender ao objetivo do enunciado.',
+            pythonSnippet: 'resultado = numero * 2',
+            sourceLines: [2],
+            steps: ['Aplica a operação pedida ao valor que foi lido.'],
+          },
+        },
+      ],
+      terminalExplanation: {
+        summary: 'Conclui a solução depois de produzir o resultado.',
+        finalAnswer: 'print(resultado)',
+        sourceLines: [3],
+        steps: ['Encerra o algoritmo após comunicar a resposta.'],
+      },
+    };
+    const api = {
+      getExercise: vi.fn(async () => guidedExercise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({ syntaxOk: true, tree: astModule() })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="canonical-explanation"]').text()).toContain(
+      'Obtém o dado necessário',
+    );
+    expect(wrapper.get('[data-testid="canonical-python-snippet"]').text()).toContain(
+      'numero = int(input())',
+    );
+    expect(wrapper.findComponent(MermaidChart).props('activeNodeId')).toBe('B');
+
+    await wrapper.get('[data-testid="canonical-next"]').trigger('click');
+
+    expect(wrapper.get('[data-testid="canonical-explanation"]').text()).toContain(
+      'Transforma a entrada',
+    );
+    expect(wrapper.findComponent(MermaidChart).props('activeNodeId')).toBe('C');
+    expect(wrapper.get('[data-testid="canonical-previous"]').attributes('disabled')).toBeUndefined();
+
+    await wrapper.get('[data-testid="canonical-next"]').trigger('click');
+
+    expect(wrapper.get('[data-testid="canonical-explanation"]').text()).toContain('Fim');
+    expect(wrapper.findComponent(MermaidChart).props('activeNodeId')).toBe('D');
+  });
+
+  it('discards a contextual explanation if the student navigates to another block', async () => {
+    const deferred = createDeferred();
+    const guidedExercise = {
+      ...exercise,
+      blocks: [
+        {
+          ...exercise.blocks[0],
+          explanation: {
+            summary: 'Lê o valor.',
+            pythonSnippet: 'numero = input()',
+            sourceLines: [1],
+            steps: ['Obtém o dado.'],
+          },
+        },
+        {
+          id: 'show',
+          mermaidNodeId: 'C',
+          label: 'Mostrar resultado',
+          kind: 'output',
+          rubric: { allOf: [{ type: 'call', name: 'print' }], anyOf: [] },
+          hint: 'Mostre o valor.',
+          explanation: {
+            summary: 'Mostra o resultado.',
+            pythonSnippet: 'print(numero)',
+            sourceLines: [2],
+            steps: ['Comunica a resposta.'],
+          },
+        },
+      ],
+    };
+    const api = {
+      getExercise: vi.fn(async () => guidedExercise),
+      requestBlockExplanation: vi.fn(() => deferred.promise),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({ syntaxOk: true, tree: astModule() })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    const request = wrapper.get('[data-testid="explain-block-button"]').trigger('click');
+    await wrapper.get('[data-testid="canonical-next"]').trigger('click');
+    deferred.resolve({ explanation: 'Explicação atrasada do primeiro bloco.' });
+    await request;
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="canonical-explanation"]').text()).toContain('Mostrar resultado');
+    expect(wrapper.find('[data-testid="block-explanation"]').exists()).toBe(false);
+  });
+
   it('shows analyzer errors without clearing the pending blocks', async () => {
     const api = {
       getExercise: vi.fn(async () => exercise),

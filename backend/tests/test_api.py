@@ -118,8 +118,8 @@ class StagedGenerator:
             return self._invalid_blocks()
         return self._valid_blocks()
 
-    def generate_explanations(self, reference_code, mermaid, blocks):
-        self.calls.append(("generate_explanations", reference_code, mermaid, blocks))
+    def generate_explanations(self, prompt, reference_code, mermaid, blocks):
+        self.calls.append(("generate_explanations", prompt, reference_code, mermaid, blocks))
         if self.persistent_stage == "explicações" or self.explanation_failures > 0:
             self.explanation_failures = max(0, self.explanation_failures - 1)
             return self._invalid_explanations()

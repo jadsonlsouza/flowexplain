@@ -79,7 +79,7 @@ def extract_mermaid_node_ids(mermaid):
         stripped = line.strip()
         if not stripped or stripped.lower().startswith(("flowchart", "graph")):
             continue
-        for match in NODE_PATTERN.finditer(stripped):
+        for match in NODE_PATTERN.finditer(mask_quoted_mermaid_text(stripped)):
             node_ids.add(match.group(1))
     return node_ids
 
@@ -112,12 +112,31 @@ def extract_mermaid_node_declarations(mermaid):
         stripped = line.strip()
         if not stripped or stripped.lower().startswith(("flowchart", "graph")):
             continue
-        for match in NODE_DECLARATION_PATTERN.finditer(stripped):
+        masked = mask_quoted_mermaid_text(stripped)
+        for match in NODE_DECLARATION_PATTERN.finditer(masked):
             node_id = match.group(1)
-            shape = match.group(2)
+            shape = stripped[match.start(2):match.end(2)]
             label = clean_mermaid_label(extract_shape_label(shape))
             nodes.append({"id": node_id, "label": label, "shape": shape})
     return nodes
+
+
+def mask_quoted_mermaid_text(line):
+    masked = []
+    inside_quotes = False
+    escaped = False
+    for character in str(line or ""):
+        if character == '"' and not escaped:
+            inside_quotes = not inside_quotes
+            masked.append(character)
+        elif inside_quotes:
+            masked.append(" ")
+        else:
+            masked.append(character)
+        escaped = character == "\\" and not escaped
+        if character != "\\":
+            escaped = False
+    return "".join(masked)
 
 
 def extract_mermaid_terminal_node_ids(mermaid):
@@ -290,8 +309,8 @@ def normalize_generated_explanations(data, blocks, reference_code):
     if not isinstance(data, dict):
         raise GeneratedPayloadError("Generated payload must be a JSON object.")
     raw_explanations = data.get("explanations")
-    if not isinstance(raw_explanations, list):
-        raise GeneratedPayloadError("explanations must be a list.")
+    if not isinstance(raw_explanations, (list, dict)):
+        raise GeneratedPayloadError("explanations must be a list or object.")
 
     block_ids = []
     for block in blocks:
@@ -302,8 +321,17 @@ def normalize_generated_explanations(data, blocks, reference_code):
             raise GeneratedPayloadError(f"duplicate block id: {block_id}")
         block_ids.append(block_id)
 
+    if isinstance(raw_explanations, dict):
+        explanation_items = [
+            {"id": block_id, **explanation}
+            if isinstance(explanation, dict) else explanation
+            for block_id, explanation in raw_explanations.items()
+        ]
+    else:
+        explanation_items = raw_explanations
+
     normalized_by_id = {}
-    for index, explanation in enumerate(raw_explanations):
+    for index, explanation in enumerate(explanation_items):
         if not isinstance(explanation, dict):
             raise GeneratedPayloadError(f"explanation {index + 1} must be an object.")
         block_id = clean_required(explanation.get("id"), "explanation id")
@@ -311,10 +339,13 @@ def normalize_generated_explanations(data, blocks, reference_code):
             raise GeneratedPayloadError(f"unknown explanation block id: {block_id}")
         if block_id in normalized_by_id:
             raise GeneratedPayloadError(f"duplicate explanation block id: {block_id}")
+        canonical_explanation = explanation
+        if "sourceStartLine" in explanation or "sourceEndLine" in explanation:
+            canonical_explanation = explanation_from_source_range(explanation, reference_code)
         normalized_by_id[block_id] = {
             "id": block_id,
             **normalize_canonical_explanation(
-                explanation,
+                canonical_explanation,
                 reference_code,
                 "pythonSnippet",
                 1,
@@ -346,6 +377,50 @@ def normalize_generated_explanations(data, blocks, reference_code):
     return {
         "explanations": [normalized_by_id[block_id] for block_id in block_ids],
         "terminalExplanation": terminal_explanation,
+    }
+
+
+def explanation_from_source_range(explanation, reference_code):
+    allowed_fields = {"id", "summary", "sourceStartLine", "sourceEndLine", "steps"}
+    extra_fields = set(explanation) - allowed_fields
+    if extra_fields:
+        raise GeneratedPayloadError(
+            f"block explanation contains unknown fields: {', '.join(sorted(extra_fields))}"
+        )
+
+    source_lines = str(reference_code or "").splitlines()
+    if not source_lines:
+        raise GeneratedPayloadError("referenceCode must contain source lines.")
+    start = explanation.get("sourceStartLine")
+    end = explanation.get("sourceEndLine")
+    if isinstance(start, bool) or not isinstance(start, int):
+        raise GeneratedPayloadError("block explanation sourceStartLine must be an integer.")
+    if isinstance(end, bool) or not isinstance(end, int):
+        raise GeneratedPayloadError("block explanation sourceEndLine must be an integer.")
+
+    if start > end:
+        raise GeneratedPayloadError(
+            "block explanation sourceStartLine must not be after sourceEndLine."
+        )
+    if start < 1 or end > len(source_lines):
+        raise GeneratedPayloadError(
+            "block explanation source line range is outside referenceCode."
+        )
+
+    first_line = start
+    last_line = end
+    selected = source_lines[first_line - 1:last_line]
+    if not any(line.strip() for line in selected):
+        raise GeneratedPayloadError(
+            "block explanation source line range must contain non-empty code."
+        )
+
+    return {
+        "id": explanation.get("id"),
+        "summary": explanation.get("summary"),
+        "pythonSnippet": "\n".join(selected),
+        "sourceLines": list(range(first_line, last_line + 1)),
+        "steps": explanation.get("steps"),
     }
 
 
@@ -621,7 +696,10 @@ def extract_terminal_final_answer(reference_code):
             break
         trailing_outputs.append(statement)
     if not trailing_outputs:
-        raise GeneratedPayloadError("terminalExplanation requires a final response-producing print statement.")
+        complete_code = str(reference_code or "").strip()
+        if not complete_code:
+            raise GeneratedPayloadError("terminalExplanation requires non-empty referenceCode.")
+        return complete_code, list(range(1, complete_code.count("\n") + 2))
     answer = extract_source_sequence(reference_code, trailing_outputs[-1], trailing_outputs[0])
     start = reference_code.find(answer)
     first = reference_code.count("\n", 0, start) + 1

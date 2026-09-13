@@ -21,9 +21,33 @@ const progress = {
         pythonSnippet: 'total += valor',
         steps: ['Usa o valor atual.', 'Acumula no total.'],
       },
+    }, {
+      id: 'show',
+      mermaidNodeId: 'C',
+      label: 'Exibir resultado',
+      explanation: {
+        summary: 'Comunica a resposta produzida pelo algoritmo.',
+        pythonSnippet: 'print(total)',
+        steps: ['Apresenta ao usuário o total calculado.'],
+      },
     }],
   }],
 };
+
+progress.questions[0].reviewBlocks = [
+  ...progress.questions[0].blocks,
+  {
+    id: '__terminal__',
+    mermaidNodeId: 'D',
+    label: 'Fim',
+    kind: 'terminal',
+    explanation: {
+      summary: 'Conclui a resolução do problema.',
+      pythonSnippet: 'print(total)',
+      steps: ['Encerra o fluxo após produzir a resposta.'],
+    },
+  },
+];
 
 function mountView() {
   const api = {
@@ -73,5 +97,43 @@ describe('EvaluatorReviewView', () => {
       { decision: 'partial', observation: '' },
     );
     expect(wrapper.get('.button.primary').attributes('disabled')).toBeUndefined();
+  });
+
+  it('navigates between pedagogical explanations while highlighting the active block', async () => {
+    const { wrapper } = mountView();
+
+    await wrapper.get('[data-testid="general-review-opinion"]').setValue('O fluxo está completo.');
+    await wrapper.get('[data-testid="general-review-next"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="block-purpose"]').text()).toContain('Atualiza o total');
+    expect(wrapper.get('[data-testid="block-code"]').text()).toContain('total += valor');
+    expect(wrapper.get('[data-testid="mermaid-chart"]').attributes('active-node-id')).toBe('B');
+
+    await wrapper.get('[data-testid="decision-partial"]').setValue();
+    await flushPromises();
+    await wrapper.get('[data-testid="block-next"]').trigger('click');
+
+    expect(wrapper.get('[data-testid="block-purpose"]').text()).toContain('Comunica a resposta');
+    expect(wrapper.get('[data-testid="block-code"]').text()).toContain('print(total)');
+  });
+
+  it('includes the terminal explanation as the final reviewable step', async () => {
+    const { wrapper } = mountView();
+
+    await wrapper.get('[data-testid="general-review-opinion"]').setValue('O fluxo está completo.');
+    await wrapper.get('[data-testid="general-review-next"]').trigger('click');
+    await flushPromises();
+
+    for (let index = 0; index < 2; index += 1) {
+      await wrapper.get('[data-testid="decision-partial"]').setValue();
+      await flushPromises();
+      await wrapper.get('[data-testid="block-next"]').trigger('click');
+    }
+
+    expect(wrapper.get('[data-testid="block-review"]').text()).toContain('Fim');
+    expect(wrapper.get('[data-testid="block-purpose"]').text()).toContain('Conclui a resolução');
+    expect(wrapper.get('[data-testid="mermaid-chart"]').attributes('active-node-id')).toBe('D');
+    expect(wrapper.get('[data-testid="block-next"]').text()).toContain('Concluir questão');
   });
 });

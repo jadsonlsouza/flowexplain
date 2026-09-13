@@ -19,7 +19,7 @@ const saving = ref('');
 const error = ref('');
 
 const question = computed(() => progress.value.questions.find((item) => item.id === questionId.value));
-const blocks = computed(() => question.value?.blocks || []);
+const blocks = computed(() => question.value?.reviewBlocks || question.value?.blocks || []);
 const block = computed(() => blocks.value[blockIndex.value]);
 const saved = computed(() => Object.fromEntries((question.value?.blockReviews || []).map((item) => [item.blockId, item])));
 const isSaving = computed(() => saving.value === 'Salvando...');
@@ -187,11 +187,20 @@ function previous() {
             <p class="eyebrow">Etapa 2 de 2 · Bloco {{ blockIndex + 1 }} de {{ blocks.length }}</p>
             <h2>{{ block?.label }}</h2>
           </div>
-          <p>{{ block?.explanation?.summary || 'Explicação ainda indisponível.' }}</p>
-          <pre class="reference-code">{{ block?.explanation?.pythonSnippet || '' }}</pre>
-          <ol class="explanation-steps">
-            <li v-for="step in block?.explanation?.steps || []" :key="step">{{ step }}</li>
-          </ol>
+          <div data-testid="block-purpose" class="explanation-part">
+            <h3>O que este passo resolve</h3>
+            <p>{{ block?.explanation?.summary || 'Explicação ainda indisponível.' }}</p>
+          </div>
+          <div class="explanation-part">
+            <h3>Trecho do código gabarito</h3>
+            <pre data-testid="block-code" class="reference-code">{{ block?.explanation?.pythonSnippet || '' }}</pre>
+          </div>
+          <div class="explanation-part">
+            <h3>Passo a passo</h3>
+            <ol class="explanation-steps">
+              <li v-for="step in block?.explanation?.steps || []" :key="step">{{ step }}</li>
+            </ol>
+          </div>
           <fieldset class="decision-group">
             <legend>Avaliação da explicação</legend>
             <label class="decision-option">
@@ -215,7 +224,7 @@ function previous() {
           <p v-if="error" class="status status-error">{{ error }}</p>
           <div class="button-row">
             <button class="button secondary" type="button" @click="previous">Anterior</button>
-            <button class="button primary" type="button" :disabled="!canAdvanceBlock" @click="next">
+            <button data-testid="block-next" class="button primary" type="button" :disabled="!canAdvanceBlock" @click="next">
               {{ blockIndex === blocks.length - 1 ? 'Concluir questão' : 'Próximo' }}
             </button>
           </div>

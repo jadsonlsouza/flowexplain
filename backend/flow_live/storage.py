@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .validation import extract_mermaid_nodes, normalize_mermaid_node_shapes
+from .validation import extract_mermaid_nodes, is_mermaid_terminal_node, normalize_mermaid_node_shapes
 
 
 SCHEMA = """
@@ -487,6 +487,8 @@ class ExerciseStore:
             )
             question["completedAt"] = review["completed_at"] if review is not None else None
             saved_block_reviews = block_reviews.get(row["exercise_id"], {})
+            review_blocks = evaluator_review_blocks(snapshot)
+            question["reviewBlocks"] = review_blocks
             question["blockReviews"] = [
                 {
                     "blockId": block["id"],
@@ -495,7 +497,7 @@ class ExerciseStore:
                     "observation": saved_block_reviews[block["id"]]["observation"],
                     "updatedAt": saved_block_reviews[block["id"]]["updated_at"],
                 }
-                for block in snapshot["blocks"]
+                for block in review_blocks
                 if block["id"] in saved_block_reviews
             ]
             questions.append(question)
@@ -538,7 +540,7 @@ class ExerciseStore:
         now = utc_now()
         with self.connect() as conn:
             snapshot = ensure_snapshot_exercise(conn, session_id, exercise_id)
-            if block_id not in {block["id"] for block in snapshot["blocks"]}:
+            if block_id not in {block["id"] for block in evaluator_review_blocks(snapshot)}:
                 raise KeyError("Block not found in evaluator snapshot.")
             conn.execute(
                 """
@@ -576,7 +578,7 @@ class ExerciseStore:
                     (session_id, exercise_id),
                 ).fetchall()
             }
-            required_block_ids = {block["id"] for block in snapshot["blocks"]}
+            required_block_ids = {block["id"] for block in evaluator_review_blocks(snapshot)}
             if not required_block_ids.issubset(saved_block_ids):
                 raise ValueError("Cannot complete question until every snapshot block has a saved block decision.")
             general_review = conn.execute(
@@ -660,7 +662,7 @@ class ExerciseStore:
                 snapshot = json.loads(snapshot_row["snapshot_json"])
                 general_review = reviews_by_key.get((session["id"], snapshot["id"]))
                 terminal_explanation = snapshot.get("terminalExplanation") or {}
-                for block in snapshot["blocks"]:
+                for block in evaluator_review_blocks(snapshot):
                     explanation = block.get("explanation") or {}
                     block_review = block_reviews_by_key.get((session["id"], snapshot["id"], block["id"]))
                     rows.append(
@@ -879,6 +881,33 @@ def ensure_column(conn, table_name, column_name, column_definition):
     columns = {row["name"] for row in conn.execute(f"pragma table_info({table_name})")}
     if column_name not in columns:
         conn.execute(f"alter table {table_name} add column {column_name} {column_definition}")
+
+
+def evaluator_review_blocks(snapshot):
+    blocks = list(snapshot.get("blocks") or [])
+    terminal = snapshot.get("terminalExplanation")
+    if not isinstance(terminal, dict):
+        return blocks
+    terminal_node_ids = [
+        node["id"]
+        for node in extract_mermaid_nodes(snapshot.get("mermaid", ""))
+        if is_mermaid_terminal_node(node)
+    ]
+    return [
+        *blocks,
+        {
+            "id": "__terminal__",
+            "mermaidNodeId": terminal_node_ids[-1] if terminal_node_ids else "",
+            "label": "Fim",
+            "kind": "terminal",
+            "explanation": {
+                "summary": terminal.get("summary", ""),
+                "pythonSnippet": terminal.get("finalAnswer", ""),
+                "sourceLines": terminal.get("sourceLines", []),
+                "steps": terminal.get("steps", []),
+            },
+        },
+    ]
 
 
 def evaluator_decision(row):
