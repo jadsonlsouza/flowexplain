@@ -859,7 +859,7 @@ def test_create_draft_assembles_the_complete_staged_payload(tmp_path):
     ]
 
 
-def test_create_draft_repairs_only_invalid_staged_blocks(tmp_path):
+def test_create_draft_rejects_invalid_staged_blocks_without_repair(tmp_path):
     generator = StrictBlockRepairGenerator()
     app = create_app(
         {
@@ -872,17 +872,16 @@ def test_create_draft_repairs_only_invalid_staged_blocks(tmp_path):
 
     response = app.test_client().post("/api/exercises/drafts", json=staged_request_payload())
 
-    assert response.status_code == 201
+    assert response.status_code == 422
     call_names = [call[0] for call in generator.calls]
     assert call_names.count("generate_mermaid") == 1
     assert call_names.count("generate_blocks") == 1
-    assert call_names.count("repair_generated_blocks") == 1
-    assert call_names.count("generate_explanations") == 1
-    assert len(generator.repair_candidates) == 1
-    assert [block["id"] for block in generator.repair_candidates[0]] == ["read"]
+    assert call_names.count("repair_generated_blocks") == 0
+    assert call_names.count("generate_explanations") == 0
+    assert generator.repair_candidates == []
 
 
-def test_create_draft_repairs_invalid_mermaid_before_generating_blocks(tmp_path):
+def test_create_draft_rejects_invalid_mermaid_without_repair(tmp_path):
     generator = MermaidRepairGenerator()
     app = create_app(
         {
@@ -895,17 +894,12 @@ def test_create_draft_repairs_invalid_mermaid_before_generating_blocks(tmp_path)
 
     response = app.test_client().post("/api/exercises/drafts", json=staged_request_payload())
 
-    assert response.status_code == 201
-    assert [call[0] for call in generator.calls] == [
-        "generate_mermaid",
-        "repair_generated_mermaid",
-        "generate_blocks",
-        "generate_explanations",
-    ]
-    assert "every Mermaid node must have a declaration" in generator.mermaid_repairs[0][1]
+    assert response.status_code == 422
+    assert [call[0] for call in generator.calls] == ["generate_mermaid"]
+    assert generator.mermaid_repairs == []
 
 
-def test_create_draft_repairs_only_invalid_staged_explanations(tmp_path):
+def test_create_draft_rejects_invalid_staged_explanations_without_repair(tmp_path):
     generator = StagedGenerator(explanation_failures=1)
     app = create_app(
         {
@@ -918,12 +912,12 @@ def test_create_draft_repairs_only_invalid_staged_explanations(tmp_path):
 
     response = app.test_client().post("/api/exercises/drafts", json=staged_request_payload())
 
-    assert response.status_code == 201
+    assert response.status_code == 422
     call_names = [call[0] for call in generator.calls]
     assert call_names.count("generate_mermaid") == 1
     assert call_names.count("generate_blocks") == 1
     assert call_names.count("generate_explanations") == 1
-    assert call_names.count("repair_generated_explanations") == 1
+    assert call_names.count("repair_generated_explanations") == 0
 
 
 def test_create_draft_derives_title_from_the_first_prompt_line_without_a_subject(tmp_path):
@@ -1049,7 +1043,27 @@ def test_rubric_candidate_does_not_replace_blocks_until_commit(assistant_client)
     assert committed.get_json()["exercise"]["blocks"][0]["rubric"]["allOf"][0]["targetBind"] == "number"
 
 
-def test_regenerate_rubrics_repairs_a_reference_declared_after_use(tmp_path):
+def test_rubric_candidate_rejects_invalid_result_without_repair(tmp_path):
+    assistant = RepairingRubricAssistant()
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": FakeGenerator(),
+            "ASSISTANT": assistant,
+        }
+    )
+    candidate_client = app.test_client()
+    exercise_id = create_approved_exercise(candidate_client)
+
+    response = candidate_client.post(f"/api/exercises/{exercise_id}/rubrics/candidate")
+
+    assert response.status_code == 422
+    assert assistant.repair_error is None
+    assert assistant.repair_blocks is None
+
+
+def test_regenerate_rubrics_rejects_invalid_result_without_repair(tmp_path):
     assistant = RepairingRubricAssistant()
     app = create_app(
         {
@@ -1064,17 +1078,12 @@ def test_regenerate_rubrics_repairs_a_reference_declared_after_use(tmp_path):
 
     response = repair_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
 
-    assert response.status_code == 200
-    assert response.get_json()["exercise"]["blocks"][0]["rubric"] == {
-        "allOf": [{"type": "call", "name": "input", "targetBind": "number"}],
-        "anyOf": [],
-    }
-    assert response.get_json()["exercise"]["blocks"][0]["hint"] == "Leia o número."
-    assert assistant.repair_error == "reference total_initialization must be declared before use."
-    assert assistant.repair_blocks[0]["id"] == "read"
+    assert response.status_code == 422
+    assert assistant.repair_error is None
+    assert assistant.repair_blocks is None
 
 
-def test_regenerate_rubrics_retries_a_second_invalid_reference_repair(tmp_path):
+def test_regenerate_rubrics_never_starts_a_second_api_attempt(tmp_path):
     assistant = RetryingRubricAssistant()
     app = create_app(
         {
@@ -1089,15 +1098,11 @@ def test_regenerate_rubrics_retries_a_second_invalid_reference_repair(tmp_path):
 
     response = retry_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
 
-    assert response.status_code == 200
-    assert len(assistant.repair_calls) == 2
-    assert assistant.repair_calls == [
-        "reference total_initialization must be declared before use.",
-        "reference sales_loop must be declared before use.",
-    ]
+    assert response.status_code == 422
+    assert assistant.repair_calls == []
 
 
-def test_regenerate_rubrics_drops_an_impossible_optional_relation_after_repairs(tmp_path):
+def test_regenerate_rubrics_does_not_accept_an_invalid_result_through_fallback(tmp_path):
     assistant = PersistentInvalidRelationAssistant()
     app = create_app(
         {
@@ -1112,12 +1117,8 @@ def test_regenerate_rubrics_drops_an_impossible_optional_relation_after_repairs(
 
     response = fallback_client.post(f"/api/exercises/{exercise_id}/rubrics/regenerate")
 
-    assert response.status_code == 200
-    assert assistant.repair_calls == 3
-    assert response.get_json()["exercise"]["blocks"][0]["rubric"] == {
-        "allOf": [{"type": "call", "name": "input", "targetBind": "number"}],
-        "anyOf": [],
-    }
+    assert response.status_code == 422
+    assert assistant.repair_calls == 0
 
 
 def test_regenerate_rubrics_persists_the_complete_sales_flow_contract(tmp_path):
@@ -1856,6 +1857,7 @@ def test_evaluator_import_row_uses_stages_and_recovers_on_a_later_row(tmp_path):
     assert created.status_code == 201
     assert created.get_json()["exercise"]["status"] == "approved"
     assert created.get_json()["exercise"]["title"] == "Entrada"
+    assert all(not call[0].startswith("repair_") for call in generator.calls)
     assert [call[0] for call in generator.calls][-3:] == [
         "generate_mermaid",
         "generate_blocks",
@@ -1901,7 +1903,7 @@ def test_evaluator_csv_import_uses_stages_and_continues_after_a_stage_error(tmp_
     assert result["rows"][1]["title"] == "Entrada"
 
 
-def test_evaluator_csv_import_wraps_unexpected_stage_errors_and_continues(tmp_path):
+def test_evaluator_csv_import_reports_first_stage_error_without_repair_and_continues(tmp_path):
     app = create_app(
         {
             "TESTING": True,
@@ -1933,7 +1935,7 @@ def test_evaluator_csv_import_wraps_unexpected_stage_errors_and_continues(tmp_pa
     assert "blocos e critérios" in result["rows"][0]["error"]
     assert "provedor indisponível" in result["rows"][0]["error"]
     assert "blocos e critérios" in result["rows"][1]["error"]
-    assert "reparo indisponível" in result["rows"][1]["error"]
+    assert "missing blocks for Mermaid node ids: C" in result["rows"][1]["error"]
     assert result["rows"][2]["exercise"]["status"] == "approved"
 
 

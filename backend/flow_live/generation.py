@@ -11,7 +11,6 @@ from .validation import (
 )
 
 
-MAX_GENERATION_ATTEMPTS = 3
 STAGED_GENERATION_METHODS = (
     "generate_mermaid",
     "generate_blocks",
@@ -73,26 +72,10 @@ def _generate_mermaid(generator, prompt, reference_code, subject):
         reference_code,
         subject,
     )
-    repair = getattr(generator, "repair_generated_mermaid", None)
-
-    for attempt in range(MAX_GENERATION_ATTEMPTS):
-        try:
-            return normalize_generated_mermaid(generated)
-        except GeneratedPayloadError as error:
-            if attempt == MAX_GENERATION_ATTEMPTS - 1 or not callable(repair):
-                raise GenerationStageError("fluxograma", str(error)) from error
-            invalid_mermaid = generated.get("mermaid", "") if isinstance(generated, dict) else ""
-            generated = _call_stage(
-                "fluxograma",
-                repair,
-                prompt,
-                reference_code,
-                subject,
-                invalid_mermaid,
-                str(error),
-            )
-
-    raise AssertionError("unreachable")
+    try:
+        return normalize_generated_mermaid(generated)
+    except GeneratedPayloadError as error:
+        raise GenerationStageError("fluxograma", str(error)) from error
 
 
 def _generate_blocks(generator, prompt, reference_code, subject, mermaid):
@@ -104,26 +87,10 @@ def _generate_blocks(generator, prompt, reference_code, subject, mermaid):
         subject,
         mermaid,
     )
-    repair = getattr(generator, "repair_generated_blocks", None)
-
-    for attempt in range(MAX_GENERATION_ATTEMPTS):
-        try:
-            return normalize_generated_blocks(generated, mermaid)
-        except GeneratedPayloadError as error:
-            if attempt == MAX_GENERATION_ATTEMPTS - 1 or not callable(repair):
-                raise GenerationStageError("blocos e critérios", str(error)) from error
-            generated = _call_stage(
-                "blocos e critérios",
-                repair,
-                prompt,
-                reference_code,
-                subject,
-                mermaid,
-                _extract_candidate_blocks(generated),
-                str(error),
-            )
-
-    raise AssertionError("unreachable")
+    try:
+        return normalize_generated_blocks(generated, mermaid)
+    except GeneratedPayloadError as error:
+        raise GenerationStageError("blocos e critérios", str(error)) from error
 
 
 def _generate_explanations(generator, reference_code, mermaid, blocks):
@@ -134,44 +101,19 @@ def _generate_explanations(generator, reference_code, mermaid, blocks):
         mermaid,
         blocks,
     )
-    repair = getattr(generator, "repair_generated_explanations", None)
-
-    for attempt in range(MAX_GENERATION_ATTEMPTS):
-        try:
-            return normalize_generated_explanations(generated, blocks, reference_code)
-        except GeneratedPayloadError as error:
-            if attempt == MAX_GENERATION_ATTEMPTS - 1 or not callable(repair):
-                raise GenerationStageError("explicações", str(error)) from error
-            generated = _call_stage(
-                "explicações",
-                repair,
-                reference_code,
-                mermaid,
-                blocks,
-                generated,
-                str(error),
-            )
-
-    raise AssertionError("unreachable")
+    try:
+        return normalize_generated_explanations(generated, blocks, reference_code)
+    except GeneratedPayloadError as error:
+        raise GenerationStageError("explicações", str(error)) from error
 
 
 def _generate_legacy_exercise(generator, prompt, reference_code, subject, examples):
     generated = generator.generate_exercise(prompt, reference_code, subject, examples)
-    repair = getattr(generator, "repair_generated_exercise", None)
-
-    for attempt in range(MAX_GENERATION_ATTEMPTS):
-        try:
-            return normalize_generated_payload(
-                generated,
-                fallback_prompt=prompt,
-                fallback_code=reference_code,
-            )
-        except GeneratedPayloadError as error:
-            if attempt == MAX_GENERATION_ATTEMPTS - 1 or not callable(repair):
-                raise
-            generated = repair(generated, str(error))
-
-    raise AssertionError("unreachable")
+    return normalize_generated_payload(
+        generated,
+        fallback_prompt=prompt,
+        fallback_code=reference_code,
+    )
 
 
 def _call_stage(stage, operation, *args):
@@ -186,13 +128,6 @@ def _call_stage(stage, operation, *args):
     except Exception as error:
         detail = str(error).strip() or error.__class__.__name__
         raise GenerationStageError(stage, detail) from error
-
-
-def _extract_candidate_blocks(generated):
-    if not isinstance(generated, dict):
-        return []
-    blocks = generated.get("blocks")
-    return blocks if isinstance(blocks, list) else []
 
 
 def _derive_title(subject, prompt):

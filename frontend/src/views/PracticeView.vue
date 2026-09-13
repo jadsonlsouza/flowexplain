@@ -197,17 +197,8 @@ async function upgradeRubrics() {
 
   try {
     const parsedReference = await worker.generateFlowTree(exercise.value.referenceCode);
-    let candidate = await props.api.createRubricCandidate(exercise.value.id);
-    let referenceValidation = validateReferenceCandidate(candidate.blocks, parsedReference);
-
-    for (let attempt = 1; !referenceValidation.valid && attempt < 3; attempt += 1) {
-      candidate = await props.api.reviseRubricCandidate(
-        exercise.value.id,
-        candidate.token,
-        referenceValidation.failures,
-      );
-      referenceValidation = validateReferenceCandidate(candidate.blocks, parsedReference);
-    }
+    const candidate = await props.api.createRubricCandidate(exercise.value.id);
+    const referenceValidation = validateReferenceCandidate(candidate.blocks, parsedReference);
 
     if (!referenceValidation.valid) {
       rubricUpgradeError.value = `Os critérios não passaram no gabarito: ${referenceValidation.failures.map((failure) => failure.label).filter(Boolean).join(', ')}.`;

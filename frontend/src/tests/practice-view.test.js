@@ -753,6 +753,47 @@ describe('PracticeView', () => {
     expect(workerClient.generateFlowTree).toHaveBeenCalledWith(legacySalesExercise.referenceCode);
   });
 
+  it('does not request an automatic rubric revision when the first candidate is invalid', async () => {
+    const invalidCandidate = {
+      token: 'candidate-invalid',
+      blocks: [{
+        ...exercise.blocks[0],
+        rubric: { allOf: [{ type: 'call', name: 'print' }], anyOf: [] },
+      }],
+    };
+    const api = {
+      getExercise: vi.fn(async () => exercise),
+      createRubricCandidate: vi.fn(async () => invalidCandidate),
+      reviseRubricCandidate: vi.fn(),
+      commitRubricCandidate: vi.fn(),
+      requestHint: vi.fn(),
+      requestFinalReview: vi.fn(),
+    };
+    const workerClient = {
+      generateFlowTree: vi.fn(async () => ({
+        syntaxOk: true,
+        tree: astModule([astInputAssignment('number', 1)]),
+      })),
+      runCode: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const wrapper = mount(PracticeView, {
+      props: { api, exerciseId: 'e1', workerClient },
+      global: { stubs: { MermaidChart: true } },
+    });
+    await flushPromises();
+
+    await wrapper.get('[data-testid="upgrade-rubrics-button"]').trigger('click');
+    await flushPromises();
+
+    expect(api.createRubricCandidate).toHaveBeenCalledTimes(1);
+    expect(api.reviseRubricCandidate).not.toHaveBeenCalled();
+    expect(api.commitRubricCandidate).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="upgrade-rubrics-error"]').text()).toContain(
+      'Os critérios não passaram no gabarito',
+    );
+  });
+
   it('validates the complete sales flow exactly', async () => {
     const api = {
       getExercise: vi.fn(async () => legacySalesExercise),

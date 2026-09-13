@@ -76,6 +76,14 @@ A última ação do bloco do loop DEVE se conectar de volta ao nó da condição
 
 CONTRATO DO JSON
 Retorne exatamente {"mermaid":"..."}.
+
+AUTOVERIFICAÇÃO SILENCIOSA ANTES DE RESPONDER
+- Confirme que toda origem e todo destino de seta possui uma declaração de nó própria.
+- Confirme que cada declaração usa símbolos pareados e aspas duplas no texto.
+- Confirme que leitura e saída usam paralelogramo, decisões usam losango e início/fim usam terminal.
+- Confirme que cada laço possui uma seta de retorno para sua condição.
+- Confirme que não há HTML, nós implícitos, setas encadeadas ou texto de código Python nos rótulos.
+Se algum item falhar, corrija internamente antes de emitir o único JSON final. Não descreva essa verificação.
 """.strip()
     user = {
         "subject": subject,
@@ -144,6 +152,15 @@ rubric deve corresponder ao código gabarito e hint deve ser uma dica curta que 
 
 CONTRATO ESTRUTURAL
 {STRUCTURAL_RUBRIC_CONTRACT}
+
+AUTOVERIFICAÇÃO SILENCIOSA ANTES DE RESPONDER
+- Compare a lista final com nodes: deve haver exatamente um bloco para cada nó recebido, na mesma ordem.
+- Percorra os blocos e requisitos em ordem e mantenha uma tabela mental de Bind já declarados; todo campo terminado em Ref deve apontar somente para essa tabela.
+- Confirme que o próprio referenceCode satisfaz todos os itens de allOf e pelo menos um grupo completo de anyOf.
+- Confirme que While, For e If, os operadores, as constantes, a ordem e o escopo correspondem exatamente ao código gabarito.
+- Confirme que augmented usa += e self_add usa +.
+- Confirme que cada bloco possui hint não vazio e que o JSON contém somente blocks.
+Se algum item falhar, corrija internamente antes de emitir o único JSON final. Não descreva essa verificação.
 """.strip()
     user = {
         "subject": subject,
@@ -170,6 +187,13 @@ steps deve conter de 1 a 5 strings não vazias.
 terminalExplanation deve conter apenas summary e steps; seus steps devem conter de 1 a 4 strings não vazias.
 Snippets devem ser copiados literalmente do código-fonte e cada referência de linha deve apontar para essas linhas.
 A resposta final é derivada localmente pelo serviço a partir do Python de referência e não deve ser fornecida.
+
+AUTOVERIFICAÇÃO SILENCIOSA ANTES DE RESPONDER
+- Confirme que existe exatamente uma explicação para cada id recebido, na mesma ordem.
+- Confira cada pythonSnippet caractere por caractere no referenceCode e recalcule suas sourceLines a partir de 1.
+- Confirme que cada lista steps possui entre 1 e 5 itens e que terminalExplanation possui entre 1 e 4.
+- Confirme que não há IDs extras, campos extras em terminalExplanation ou resposta final inventada.
+Se algum item falhar, corrija internamente antes de emitir o único JSON final. Não descreva essa verificação.
 """.strip()
     user = {
         "referenceCode": reference_code,
@@ -304,6 +328,14 @@ Cada bloco deve conter id, mermaidNodeId, label, kind, rubric e uma dica curta e
 
 CONTRATO ESTRUTURAL
 {STRUCTURAL_RUBRIC_CONTRACT}
+
+AUTOVERIFICAÇÃO SILENCIOSA ANTES DE RESPONDER
+- Confirme que os blocos preservam exatamente identidade, rótulo, tipo e ordem recebidos.
+- Percorra requisitos em ordem e confirme que todo Ref aponta para um Bind já declarado.
+- Confirme que o referenceCode satisfaz integralmente cada rubrica retornada.
+- Confirme operadores, constantes, relações entre variáveis, ordem e escopo diretamente no código gabarito.
+- Confirme que cada bloco possui rubric e hint e que o JSON contém somente blocks.
+Se algum item falhar, corrija internamente antes de emitir o único JSON final. Não descreva essa verificação.
 """.strip()
     blocks = [
         {
@@ -602,7 +634,7 @@ class OpenAIAssistantService:
             model=self.model,
             response_format={"type": "json_object"},
             messages=build_exercise_generation_messages(prompt, reference_code, subject, examples),
-            temperature=0.3,
+            temperature=0,
         )
         return json.loads(response.choices[0].message.content)
 
@@ -613,7 +645,7 @@ class OpenAIAssistantService:
             model=self.model,
             response_format={"type": "json_object"},
             messages=build_mermaid_generation_messages(prompt, reference_code, subject),
-            temperature=0.3,
+            temperature=0,
         )
         return json.loads(response.choices[0].message.content)
 
@@ -624,7 +656,7 @@ class OpenAIAssistantService:
             model=self.model,
             response_format={"type": "json_object"},
             messages=build_block_generation_messages(prompt, reference_code, subject, mermaid),
-            temperature=0.2,
+            temperature=0,
         )
         return json.loads(response.choices[0].message.content)
 
@@ -654,7 +686,7 @@ class OpenAIAssistantService:
             model=self.model,
             response_format={"type": "json_object"},
             messages=build_explanation_generation_messages(reference_code, mermaid, blocks),
-            temperature=0.2,
+            temperature=0,
         )
         return json.loads(response.choices[0].message.content)
 
@@ -711,7 +743,7 @@ class OpenAIAssistantService:
             model=self.model,
             response_format={"type": "json_object"},
             messages=build_rubric_upgrade_messages(exercise),
-            temperature=0.2,
+            temperature=0,
         )
         return json.loads(response.choices[0].message.content)
 

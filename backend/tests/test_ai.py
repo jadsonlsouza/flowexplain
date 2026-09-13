@@ -629,11 +629,11 @@ def test_openai_service_regenerates_rubrics_as_json():
     assert client.chat.completions.calls == [
         {
             "model": "gpt-4o",
-            "response_format": {"type": "json_object"},
-            "messages": build_rubric_upgrade_messages(exercise_fixture()),
-            "temperature": 0.2,
-        }
-    ]
+                "response_format": {"type": "json_object"},
+                "messages": build_rubric_upgrade_messages(exercise_fixture()),
+                "temperature": 0,
+            }
+        ]
 
 
 def test_openai_service_generates_student_flow_as_json():
