@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from flow_live.postgres_storage import Jsonb, PostgresExerciseStore
+from flow_live.storage import evaluator_review_blocks
 
 
 TABLES = (
@@ -78,6 +79,78 @@ def _jsonb_value(table: str, column: str, row: sqlite3.Row):
         ) from error
 
 
+def _snapshot_value(table: str, row: sqlite3.Row) -> dict:
+    try:
+        snapshot = json.loads(row["snapshot_json"])
+    except (TypeError, json.JSONDecodeError) as error:
+        raise MigrationError(
+            f"{table} row {_source_row_label(table, row)}: invalid JSON in snapshot_json"
+        ) from error
+    if not isinstance(snapshot, dict):
+        raise MigrationError(
+            f"{table} row {_source_row_label(table, row)}: snapshot_json must be an object"
+        )
+    return snapshot
+
+
+def _validate_evaluator_references(source: sqlite3.Connection) -> None:
+    """Ensure evaluator records refer only to their frozen batch snapshots."""
+    exercise_ids = {
+        row["id"] for row in source.execute("select id from exercises").fetchall()
+    }
+    batch_ids = {
+        row["id"] for row in source.execute("select id from evaluator_batches").fetchall()
+    }
+    snapshots_by_batch: dict[str, dict[str, dict]] = {}
+    for row in source.execute("select * from evaluator_batch_exercises").fetchall():
+        if row["batch_id"] not in batch_ids:
+            raise MigrationError(
+                f"evaluator_batch_exercises row {_source_row_label('evaluator_batch_exercises', row)}: "
+                "batch does not exist"
+            )
+        if row["exercise_id"] not in exercise_ids:
+            raise MigrationError(
+                f"evaluator_batch_exercises row {_source_row_label('evaluator_batch_exercises', row)}: "
+                "exercise does not exist"
+            )
+        snapshots_by_batch.setdefault(row["batch_id"], {})[row["exercise_id"]] = _snapshot_value(
+            "evaluator_batch_exercises", row
+        )
+
+    session_batches = {}
+    for row in source.execute("select * from evaluator_sessions").fetchall():
+        if row["batch_id"] not in batch_ids:
+            raise MigrationError(
+                f"evaluator_sessions row {_source_row_label('evaluator_sessions', row)}: batch does not exist"
+            )
+        session_batches[row["id"]] = row["batch_id"]
+
+    def snapshot_for_review(table: str, row: sqlite3.Row) -> dict:
+        batch_id = session_batches.get(row["session_id"])
+        if batch_id is None:
+            raise MigrationError(
+                f"{table} row {_source_row_label(table, row)}: session does not exist"
+            )
+        snapshot = snapshots_by_batch.get(batch_id, {}).get(row["exercise_id"])
+        if snapshot is None:
+            raise MigrationError(
+                f"{table} row {_source_row_label(table, row)}: exercise is not in the session batch snapshot"
+            )
+        return snapshot
+
+    for row in source.execute("select * from evaluator_reviews").fetchall():
+        snapshot_for_review("evaluator_reviews", row)
+
+    for row in source.execute("select * from evaluator_block_reviews").fetchall():
+        snapshot = snapshot_for_review("evaluator_block_reviews", row)
+        block_ids = {block["id"] for block in evaluator_review_blocks(snapshot)}
+        if row["block_id"] not in block_ids:
+            raise MigrationError(
+                f"evaluator_block_reviews row {_source_row_label('evaluator_block_reviews', row)}: "
+                "block does not exist in the exercise snapshot"
+            )
+
+
 def _upsert_statement(table: str, columns: tuple[str, ...]) -> str:
     primary_keys = PRIMARY_KEYS[table]
     updates = [column for column in columns if column not in primary_keys]
@@ -119,6 +192,7 @@ def migrate(sqlite_path: Path, database_url: str) -> dict[str, tuple[int, int]]:
     sqlite_path = Path(sqlite_path)
     with _open_source(sqlite_path) as source:
         source_counts = {table: _count(source, table) for table in TABLES}
+        _validate_evaluator_references(source)
         target_store = PostgresExerciseStore(database_url)
         with target_store.connect() as target:
             with target.transaction():

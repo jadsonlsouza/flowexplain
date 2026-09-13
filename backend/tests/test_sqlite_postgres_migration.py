@@ -4,7 +4,13 @@ import sqlite3
 import pytest
 
 from flow_live.storage import ExerciseStore
-from scripts.migrate_sqlite_to_postgres import MigrationError, migrate
+from flow_live.postgres_storage import PostgresExerciseStore
+from scripts.migrate_sqlite_to_postgres import (
+    MigrationError,
+    _open_source,
+    _validate_evaluator_references,
+    migrate,
+)
 from test_storage import canonical_payload
 
 
@@ -27,11 +33,31 @@ def postgres_url():
 
     import psycopg
 
+    PostgresExerciseStore(POSTGRES_URL)
     with psycopg.connect(POSTGRES_URL) as connection:
         connection.execute(f"truncate {TABLES}")
     yield POSTGRES_URL
     with psycopg.connect(POSTGRES_URL) as connection:
         connection.execute(f"truncate {TABLES}")
+
+
+def test_preflight_rejects_orphaned_evaluator_reference(tmp_path):
+    source = tmp_path / "orphan-preflight.sqlite"
+    sqlite_store = ExerciseStore(source)
+    exercise_id = sqlite_store.create_draft(canonical_payload())
+    sqlite_store.approve_exercise(exercise_id)
+    batch = sqlite_store.create_evaluator_batch("Turma A", [exercise_id])
+    session = sqlite_store.open_evaluator_session(batch["accessCode"], "Ada")
+    sqlite_store.save_evaluator_general_review(session["id"], exercise_id, "Fluxo coerente.")
+    with sqlite_store.connect() as connection:
+        connection.execute(
+            "update evaluator_reviews set exercise_id = ? where session_id = ?",
+            ("missing-exercise", session["id"]),
+        )
+
+    with _open_source(source) as connection:
+        with pytest.raises(MigrationError, match=r"evaluator_reviews.*missing-exercise"):
+            _validate_evaluator_references(connection)
 
 
 @requires_postgres
@@ -40,18 +66,30 @@ def test_migrate_copies_every_table_and_is_idempotent(tmp_path, postgres_url):
     sqlite_store = ExerciseStore(source)
     exercise_id = sqlite_store.create_draft(canonical_payload())
     sqlite_store.approve_exercise(exercise_id)
+    sqlite_store.create_rubric_candidate(exercise_id, canonical_payload()["blocks"], 1)
     batch = sqlite_store.create_evaluator_batch("Turma A", [exercise_id])
-    sqlite_store.open_evaluator_session(batch["accessCode"], "Ada")
+    session = sqlite_store.open_evaluator_session(batch["accessCode"], "Ada")
+    sqlite_store.save_evaluator_general_review(session["id"], exercise_id, "Fluxo coerente.")
+    sqlite_store.save_evaluator_block_review(
+        session["id"], exercise_id, "read_number", "correct", "Explicação clara."
+    )
 
     first = migrate(source, postgres_url)
     second = migrate(source, postgres_url)
 
     assert first == second
-    assert first["subjects"] == (1, 1)
-    assert first["exercises"] == (1, 1)
-    assert first["flow_blocks"] == (2, 2)
-    assert first["evaluator_batches"] == (1, 1)
-    assert first["evaluator_sessions"] == (1, 1)
+    assert first == {
+        "subjects": (1, 1),
+        "exercises": (1, 1),
+        "flow_blocks": (2, 2),
+        "test_examples": (1, 1),
+        "rubric_candidates": (1, 1),
+        "evaluator_batches": (1, 1),
+        "evaluator_batch_exercises": (1, 1),
+        "evaluator_sessions": (1, 1),
+        "evaluator_reviews": (1, 1),
+        "evaluator_block_reviews": (1, 1),
+    }
 
 
 @requires_postgres
@@ -75,3 +113,39 @@ def test_migrate_rejects_invalid_json_without_modifying_sqlite_source(tmp_path, 
     assert source.read_bytes() == source_before
     with sqlite3.connect(source) as connection:
         assert connection.execute("select count(*) from flow_blocks").fetchone()[0] == source_count_before
+
+
+@requires_postgres
+def test_migrate_rejects_orphaned_evaluator_reference_before_destination_writes(tmp_path, postgres_url):
+    source = tmp_path / "orphan.sqlite"
+    sqlite_store = ExerciseStore(source)
+    exercise_id = sqlite_store.create_draft(canonical_payload())
+    sqlite_store.approve_exercise(exercise_id)
+    batch = sqlite_store.create_evaluator_batch("Turma A", [exercise_id])
+    session = sqlite_store.open_evaluator_session(batch["accessCode"], "Ada")
+    sqlite_store.save_evaluator_general_review(session["id"], exercise_id, "Fluxo coerente.")
+    with sqlite_store.connect() as connection:
+        connection.execute(
+            "update evaluator_reviews set exercise_id = ? where session_id = ?",
+            ("missing-exercise", session["id"]),
+        )
+
+    with pytest.raises(MigrationError, match=r"evaluator_reviews.*missing-exercise"):
+        migrate(source, postgres_url)
+
+    import psycopg
+
+    with psycopg.connect(postgres_url) as connection:
+        for table in (
+            "subjects",
+            "exercises",
+            "flow_blocks",
+            "test_examples",
+            "rubric_candidates",
+            "evaluator_batches",
+            "evaluator_batch_exercises",
+            "evaluator_sessions",
+            "evaluator_reviews",
+            "evaluator_block_reviews",
+        ):
+            assert connection.execute(f"select count(*) from {table}").fetchone()[0] == 0
