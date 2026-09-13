@@ -37,6 +37,22 @@ PYTHONPATH=backend python -m pytest backend/tests -q
 cd frontend && npm test -- --run && npm run build
 ```
 
+## Migração Manual Para PostgreSQL
+
+Antes do corte para produção, importe explicitamente os dados do SQLite local
+para o PostgreSQL/Supabase. O comando abre a origem somente para leitura,
+preserva IDs e pode ser executado novamente sem duplicar registros:
+
+```bash
+export DATABASE_URL='postgresql://...'
+PYTHONPATH=backend python backend/scripts/migrate_sqlite_to_postgres.py \
+  --sqlite-path backend/data/fluxograma_live.sqlite
+```
+
+A migração valida as contagens de todas as tabelas antes de informar sucesso.
+Ela é uma operação manual de operador antes do corte de produção e nunca deve
+ser executada por CI/CD.
+
 ## Fluxo De Uso
 
 1. Abra o frontend.
