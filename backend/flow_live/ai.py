@@ -71,6 +71,7 @@ No JSON, use \\n para separar as linhas do diagrama.
 Proibido encadear A --> B --> C na mesma linha.
 Proibido usar \\n ou \\\\n dentro de textos de nós.
 Conexões devem usar X --> Y, com rótulos como X -- "Sim" --> Y quando necessário.
+Toda origem e todo destino de conexão deve ser um ID de nó declarado em sua própria linha. Nunca use palavras de rótulos, como principal ou extra, como origem ou destino de uma seta.
 A última ação do bloco do loop DEVE se conectar de volta ao nó da condição principal para fechar o ciclo visual.
 
 CONTRATO DO JSON
@@ -85,6 +86,24 @@ Retorne exatamente {"mermaid":"..."}.
         {"role": "system", "content": system},
         {"role": "user", "content": json.dumps(user, ensure_ascii=False)},
     ]
+
+
+def build_mermaid_repair_messages(
+    prompt, reference_code, subject, invalid_mermaid, validation_error
+):
+    messages = build_mermaid_generation_messages(prompt, reference_code, subject)
+    messages[0]["content"] += "\n\nCorrija somente o Mermaid inválido recebido. Preserve a lógica do código e retorne novamente apenas {\"mermaid\":\"...\"}."
+    messages[1]["content"] = json.dumps(
+        {
+            "subject": subject,
+            "prompt": prompt,
+            "referenceCode": reference_code,
+            "invalidMermaid": invalid_mermaid,
+            "validationError": validation_error,
+        },
+        ensure_ascii=False,
+    )
+    return messages
 
 
 def _nonterminal_mermaid_nodes(mermaid):
@@ -606,6 +625,25 @@ class OpenAIAssistantService:
             response_format={"type": "json_object"},
             messages=build_block_generation_messages(prompt, reference_code, subject, mermaid),
             temperature=0.2,
+        )
+        return json.loads(response.choices[0].message.content)
+
+    def repair_generated_mermaid(
+        self, prompt, reference_code, subject, invalid_mermaid, validation_error
+    ):
+        if not self.api_key and self._client is None:
+            raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format={"type": "json_object"},
+            messages=build_mermaid_repair_messages(
+                prompt,
+                reference_code,
+                subject,
+                invalid_mermaid,
+                validation_error,
+            ),
+            temperature=0,
         )
         return json.loads(response.choices[0].message.content)
 

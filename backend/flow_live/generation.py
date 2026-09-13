@@ -73,10 +73,26 @@ def _generate_mermaid(generator, prompt, reference_code, subject):
         reference_code,
         subject,
     )
-    try:
-        return normalize_generated_mermaid(generated)
-    except GeneratedPayloadError as error:
-        raise GenerationStageError("fluxograma", str(error)) from error
+    repair = getattr(generator, "repair_generated_mermaid", None)
+
+    for attempt in range(MAX_GENERATION_ATTEMPTS):
+        try:
+            return normalize_generated_mermaid(generated)
+        except GeneratedPayloadError as error:
+            if attempt == MAX_GENERATION_ATTEMPTS - 1 or not callable(repair):
+                raise GenerationStageError("fluxograma", str(error)) from error
+            invalid_mermaid = generated.get("mermaid", "") if isinstance(generated, dict) else ""
+            generated = _call_stage(
+                "fluxograma",
+                repair,
+                prompt,
+                reference_code,
+                subject,
+                invalid_mermaid,
+                str(error),
+            )
+
+    raise AssertionError("unreachable")
 
 
 def _generate_blocks(generator, prompt, reference_code, subject, mermaid):

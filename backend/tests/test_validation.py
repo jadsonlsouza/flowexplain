@@ -351,7 +351,7 @@ def test_normalize_rejects_canonical_payload_missing_a_nonterminal_mermaid_node(
         normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
 
 
-def test_normalize_rejects_canonical_payload_missing_an_implicit_edge_endpoint():
+def test_normalize_rejects_canonical_payload_with_an_undeclared_edge_endpoint():
     payload = valid_payload()
     payload["mermaid"] = (
         'flowchart TD\n'
@@ -364,7 +364,7 @@ def test_normalize_rejects_canonical_payload_missing_an_implicit_edge_endpoint()
     )
     payload["blocks"] = [payload["blocks"][0]]
 
-    with pytest.raises(GeneratedPayloadError, match="missing canonical block"):
+    with pytest.raises(GeneratedPayloadError, match="every Mermaid node must have a declaration: C"):
         normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
 
 
@@ -761,7 +761,7 @@ def test_normalize_accepts_the_enumerated_occurrence_order_and_scope_contract():
                 "operator": "-=",
                 "targetBind": "total",
             },
-            "self_add requires the \+ operator",
+            r"self_add requires the \+ operator",
         ),
         ({"type": "call", "name": "input", "role": "update"}, "unknown rubric field: role"),
     ],
@@ -779,6 +779,8 @@ def test_normalize_rejects_values_the_extractor_contract_cannot_emit(requirement
     [
         ("+", "self_add"),
         ("+=", "augmented"),
+        ("+ ", "self_add"),
+        (" +=", "augmented"),
     ],
 )
 def test_normalize_canonicalizes_accumulation_form_from_operator(operator, form):
@@ -789,7 +791,7 @@ def test_normalize_canonicalizes_accumulation_form_from_operator(operator, form)
                 "type": "accumulation",
                 "targetBind": "total",
                 "operator": operator,
-                "form": "augmented" if operator == "+" else "self_add",
+                "form": "augmented" if operator.strip() == "+" else "self_add",
             }
         ],
         "anyOf": [],
@@ -798,6 +800,13 @@ def test_normalize_canonicalizes_accumulation_form_from_operator(operator, form)
     normalized = normalize_generated_payload(payload, "Prompt", "pass")
 
     assert normalized["blocks"][0]["rubric"]["allOf"][0]["form"] == form
+
+
+def test_normalize_generated_mermaid_rejects_undeclared_edge_endpoints():
+    mermaid = 'flowchart TD\nA(["Início"])\nA --> principal'
+
+    with pytest.raises(GeneratedPayloadError, match="every Mermaid node must have a declaration: principal"):
+        normalize_generated_mermaid({"mermaid": mermaid})
 
 
 @pytest.mark.parametrize(

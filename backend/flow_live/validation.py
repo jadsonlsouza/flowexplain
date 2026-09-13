@@ -185,6 +185,12 @@ def validate_mermaid_nodes(mermaid):
     node_ids = extract_mermaid_coverage_node_ids(mermaid)
     if not node_ids:
         raise GeneratedPayloadError("mermaid must contain nodes.")
+    undeclared_node_ids = sorted(node_ids - seen_node_ids)
+    if undeclared_node_ids:
+        raise GeneratedPayloadError(
+            "every Mermaid node must have a declaration: "
+            f"{', '.join(undeclared_node_ids)}"
+        )
     return declarations, node_ids, extract_mermaid_terminal_node_ids(mermaid)
 
 
@@ -768,6 +774,12 @@ def normalize_requirements(requirements, label):
                 not isinstance(operator, str) or not operator.strip()
             ):
                 raise GeneratedPayloadError(f"{item_label} operator must be a non-empty string.")
+            if isinstance(form, str):
+                form = form.strip()
+                requirement["form"] = form
+            if isinstance(operator, str):
+                operator = operator.strip()
+                requirement["operator"] = operator
             if form is not None and form not in ACCUMULATION_FORMS:
                 raise GeneratedPayloadError(f"{item_label} unsupported accumulation form: {form}")
             if operator == "+":

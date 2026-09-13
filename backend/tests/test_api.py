@@ -233,6 +233,32 @@ class StrictBlockRepairGenerator(StagedGenerator):
         )
 
 
+class MermaidRepairGenerator(StagedGenerator):
+    def __init__(self):
+        super().__init__()
+        self.mermaid_repairs = []
+
+    def generate_mermaid(self, prompt, reference_code, subject):
+        self.calls.append(("generate_mermaid", prompt, reference_code, subject))
+        return {"mermaid": 'flowchart TD\nA(["Início"])\nA --> principal'}
+
+    def repair_generated_mermaid(
+        self, prompt, reference_code, subject, invalid_mermaid, validation_error
+    ):
+        self.calls.append(
+            (
+                "repair_generated_mermaid",
+                prompt,
+                reference_code,
+                subject,
+                invalid_mermaid,
+                validation_error,
+            )
+        )
+        self.mermaid_repairs.append((invalid_mermaid, validation_error))
+        return {"mermaid": self.mermaid}
+
+
 class UnexpectedStageFailureGenerator(StagedGenerator):
     def generate_blocks(self, prompt, reference_code, subject, mermaid):
         if prompt == "Falha inesperada":
@@ -854,6 +880,29 @@ def test_create_draft_repairs_only_invalid_staged_blocks(tmp_path):
     assert call_names.count("generate_explanations") == 1
     assert len(generator.repair_candidates) == 1
     assert [block["id"] for block in generator.repair_candidates[0]] == ["read"]
+
+
+def test_create_draft_repairs_invalid_mermaid_before_generating_blocks(tmp_path):
+    generator = MermaidRepairGenerator()
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": generator,
+            "ASSISTANT": None,
+        }
+    )
+
+    response = app.test_client().post("/api/exercises/drafts", json=staged_request_payload())
+
+    assert response.status_code == 201
+    assert [call[0] for call in generator.calls] == [
+        "generate_mermaid",
+        "repair_generated_mermaid",
+        "generate_blocks",
+        "generate_explanations",
+    ]
+    assert "every Mermaid node must have a declaration" in generator.mermaid_repairs[0][1]
 
 
 def test_create_draft_repairs_only_invalid_staged_explanations(tmp_path):

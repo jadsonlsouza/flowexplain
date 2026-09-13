@@ -100,6 +100,22 @@ def test_mermaid_generation_messages_require_only_the_mermaid_json_object():
     assert "examples" not in system_prompt
 
 
+def test_mermaid_repair_messages_keep_the_one_key_contract_and_invalid_diagram():
+    messages = ai.build_mermaid_repair_messages(
+        "Leia uma nota.",
+        "note = int(input())",
+        "Entrada e saída",
+        'flowchart TD\nA(["Início"])\nA --> principal',
+        "every Mermaid node must have a declaration: principal",
+    )
+
+    assert '{"mermaid":"..."}' in messages[0]["content"]
+    assert "Corrija somente o Mermaid inválido" in messages[0]["content"]
+    user_payload = json.loads(messages[1]["content"])
+    assert user_payload["invalidMermaid"].endswith("A --> principal")
+    assert user_payload["validationError"] == "every Mermaid node must have a declaration: principal"
+
+
 def test_block_generation_messages_lock_the_mermaid_node_mapping_and_rubric_contract():
     mermaid = staged_mermaid_fixture()
     messages = ai.build_block_generation_messages(
@@ -480,6 +496,17 @@ def test_openai_service_parses_each_staged_generation_response_as_json():
         (
             "generate_mermaid",
             ("Leia uma nota.", "note = int(input())", "Entrada"),
+            {"mermaid": mermaid},
+        ),
+        (
+            "repair_generated_mermaid",
+            (
+                "Leia uma nota.",
+                "note = int(input())",
+                "Entrada",
+                'flowchart TD\nA(["Início"])\nA --> principal',
+                "every Mermaid node must have a declaration: principal",
+            ),
             {"mermaid": mermaid},
         ),
         (
