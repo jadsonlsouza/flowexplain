@@ -602,6 +602,36 @@ def test_rubric_generation_uses_strict_structured_output(method_name):
         }
 
 
+def test_structured_rubric_schema_forces_incompatible_fields_to_null():
+    requirement_schema = ai.RUBRIC_BLOCKS_RESPONSE_FORMAT["json_schema"]["schema"]["$defs"][
+        "requirement"
+    ]
+    variants = requirement_schema["anyOf"]
+
+    call_variants = [
+        variant
+        for variant in variants
+        if variant["properties"]["type"]["enum"] == ["call"]
+    ]
+    ast_node_variant = next(
+        variant
+        for variant in variants
+        if variant["properties"]["type"]["enum"] == ["ast_node"]
+    )
+
+    assert call_variants
+    assert all(
+        variant["properties"]["variableBind"] == {"type": "null"}
+        for variant in call_variants
+    )
+    assert all(
+        variant["properties"]["ownerRef"] == {"type": "null"}
+        for variant in call_variants
+    )
+    assert ast_node_variant["properties"]["variableBind"] == {"type": "null"}
+    assert ast_node_variant["properties"]["targetBind"] == {"type": "null"}
+
+
 def test_openai_service_requests_short_block_explanation():
     client = FakeClient("Revise a leitura.")
     service = OpenAIAssistantService(api_key="test", model="gpt-4o", client=client)

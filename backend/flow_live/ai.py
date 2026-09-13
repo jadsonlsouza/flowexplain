@@ -90,9 +90,12 @@ def _rubric_requirement_schema():
 
     def variant(requirement_type, **overrides):
         variant_properties = {
-            field: dict(field_schema)
-            for field, field_schema in properties.items()
+            field: {"type": "null"}
+            for field in properties
         }
+        variant_properties.update(
+            {field: dict(_NULLABLE_STRING) for field in _OCCURRENCE_FIELDS}
+        )
         variant_properties["type"] = {"type": "string", "enum": [requirement_type]}
         variant_properties.update(overrides)
         return {
@@ -114,6 +117,7 @@ def _rubric_requirement_schema():
         variant(
             "comparison",
             name={"type": "string", "enum": ["==", "!=", "<", "<=", ">", ">="]},
+            constant=dict(_NULLABLE_CONSTANT),
             variableBind={"type": "string"},
             variableRef={"type": "null"},
             ownerRef={"type": "string"},
@@ -121,6 +125,7 @@ def _rubric_requirement_schema():
         variant(
             "comparison",
             name={"type": "string", "enum": ["==", "!=", "<", "<=", ">", ">="]},
+            constant=dict(_NULLABLE_CONSTANT),
             variableBind={"type": "null"},
             variableRef={"type": "string"},
             ownerRef={"type": "string"},
@@ -135,10 +140,16 @@ def _rubric_requirement_schema():
             "call", name={"type": "string"}, targetBind={"type": "null"}, targetRef={"type": "null"}
         ),
         variant(
-            "assignment", targetBind={"type": "string"}, targetRef={"type": "null"}
+            "assignment",
+            targetBind={"type": "string"},
+            targetRef={"type": "null"},
+            constant=dict(_NULLABLE_CONSTANT),
         ),
         variant(
-            "assignment", targetBind={"type": "null"}, targetRef={"type": "string"}
+            "assignment",
+            targetBind={"type": "null"},
+            targetRef={"type": "string"},
+            constant=dict(_NULLABLE_CONSTANT),
         ),
         variant(
             "operator",
