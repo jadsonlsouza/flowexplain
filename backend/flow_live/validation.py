@@ -317,7 +317,7 @@ def normalize_generated_explanations(data, blocks, reference_code):
                 explanation,
                 reference_code,
                 "pythonSnippet",
-                2,
+                1,
                 5,
                 "block explanation",
             ),
@@ -339,7 +339,7 @@ def normalize_generated_explanations(data, blocks, reference_code):
         {**raw_terminal, "finalAnswer": final_answer, "sourceLines": source_lines},
         reference_code,
         "finalAnswer",
-        2,
+        1,
         4,
         "terminalExplanation",
     )
@@ -438,7 +438,7 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
                 block.get("explanation"),
                 reference_code,
                 "pythonSnippet",
-                2,
+                1,
                 5,
                 "block explanation",
             )
@@ -454,7 +454,7 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
             {**raw_terminal_explanation, "finalAnswer": final_answer, "sourceLines": source_lines},
             reference_code,
             "finalAnswer",
-            2,
+            1,
             4,
             "terminalExplanation",
         )

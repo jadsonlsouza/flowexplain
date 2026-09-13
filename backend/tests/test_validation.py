@@ -231,6 +231,19 @@ def test_normalize_generated_explanations_requires_an_entry_for_each_finalized_b
         normalize_generated_explanations(explanations, blocks, payload["referenceCode"])
 
 
+def test_normalize_generated_explanations_accepts_concise_single_step_explanations():
+    payload = valid_payload()
+    blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, payload["mermaid"])
+    explanations = staged_explanations_payload()
+    explanations["explanations"][0]["steps"] = ["Lê e converte o valor informado."]
+    explanations["terminalExplanation"]["steps"] = ["Exibe o resultado final."]
+
+    normalized = normalize_generated_explanations(explanations, blocks, payload["referenceCode"])
+
+    assert normalized["explanations"][0]["steps"] == ["Lê e converte o valor informado."]
+    assert normalized["terminalExplanation"]["steps"] == ["Exibe o resultado final."]
+
+
 def test_assemble_generated_payload_remains_compatible_with_legacy_normalization():
     payload = valid_payload()
     mermaid = normalize_generated_mermaid({"mermaid": payload["mermaid"]})
