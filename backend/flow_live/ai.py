@@ -25,14 +25,16 @@ STRUCTURAL_RUBRIC_CONTRACT = """
 rubric deve ser sempre um objeto JSON com allOf e anyOf. allOf contém requisitos simultaneamente obrigatórios. anyOf contém grupos completos de alternativas; só use alternativas quando forem explicitamente equivalentes no código gabarito.
 Cada requisito precisa usar exatamente um destes formatos:
 - ast_node: {"type":"ast_node","node":"While","bindNode":"sales_loop","afterRef":"first_read"}. node só pode ser If, While, For, FunctionDef, Return, Assign, AnnAssign, AugAssign ou Expr.
-- comparison: {"type":"comparison","name":"!=","constant":0,"variableBind":"sale","variableRef":"sale","ownerRef":"sales_loop"}. name só pode ser ==, !=, <, <=, > ou >=. Toda comparison deve incluir constant, variableBind ou variableRef e ownerRef.
-- call: {"type":"call","name":"input","targetBind":"sale","targetRef":"sale","bindOccurrence":"read_again","parentRef":"sales_loop","afterRef":"sum_step"}
-- assignment: {"type":"assignment","targetBind":"total","targetRef":"total","constant":0,"beforeRef":"sales_loop","outsideRef":"sales_loop"}
-- accumulation: {"type":"accumulation","targetBind":"total","targetRef":"total","sourceBind":"sale","sourceRef":"sale","operator":"+=","form":"augmented","bindOccurrence":"sum_step","parentRef":"sales_loop"}. form só pode ser augmented ou self_add; augmented usa operator += e self_add usa operator +.
+- comparison: {"type":"comparison","name":"!=","constant":0,"variableBind":"sale","ownerRef":"sales_loop"}. name só pode ser ==, !=, <, <=, > ou >=. Toda comparison deve incluir constant, variableBind ou variableRef e ownerRef; use exatamente um entre variableBind e variableRef.
+- call: {"type":"call","name":"input","targetBind":"sale","bindOccurrence":"read_again","parentRef":"sales_loop","afterRef":"sum_step"}
+- assignment: {"type":"assignment","targetBind":"total","constant":0,"beforeRef":"sales_loop","outsideRef":"sales_loop"}
+- accumulation: {"type":"accumulation","targetRef":"total","sourceRef":"sale","operator":"+=","form":"augmented","bindOccurrence":"sum_step","parentRef":"sales_loop"}. form só pode ser augmented ou self_add; augmented usa operator += e self_add usa operator +.
 - operator: {"type":"operator","name":"+=","insideRef":"sales_loop"}. name só pode ser ==, !=, <, <=, >, >=, +, -, *, /, %, +=, -=, *=, /= ou %=.
 - output_text: {"type":"output_text","value":"Total","afterRef":"sales_loop","outsideRef":"sales_loop"}
 bindOccurrence e bindNode nomeiam a ocorrência de uma instrução. beforeRef e afterRef preservam a ordem lexical; insideRef exige descendência, parentRef exige o pai estrutural direto e outsideRef exige que a ocorrência esteja fora da estrutura referenciada.
 Toda referência Ref deve apontar para um Bind declarado em um bloco anterior, ou em um requisito anterior do mesmo grupo allOf. Nunca use referências futuras ou inventadas.
+Use Bind na primeira ocorrência e Ref somente nas ocorrências seguintes. Nunca envie o Bind e o Ref da mesma relação no mesmo requisito.
+Toda condição de If, While ou For que compare uma variável com uma constante deve declarar primeiro o ast_node com bindNode e, imediatamente depois, a comparison com ownerRef apontando para esse bindNode. Uma comparison nunca pode aparecer isolada nem antes de seu proprietário.
 While, For e If nunca são equivalentes. == e != nunca são equivalentes. Os nomes das variáveis podem mudar, mas as relações de destino, origem, proprietário, ocorrência, ordem e escopo precisam permanecer consistentes por meio de Bind e Ref.
 Para comparações entre uma variável e uma constante, name deve ser o operador normalizado do ponto de vista da variável: 0 < x usa name >, enquanto x < 0 usa name <.
 Exemplo completo de rubrica para o ciclo de vendas:
@@ -41,6 +43,194 @@ Para a soma das vendas, declare as formas exatas como alternativas completas: {"
 Um bloco não pode usar uma chamada, atribuição ou comparação genérica isolada quando o código gabarito fornece estrutura, operandos, escopo ou relações entre variáveis.
 Todo bloco Mermaid que não seja Início ou Fim deve ter pelo menos um requisito estrutural válido em allOf ou em um grupo allOf de anyOf. Nunca retorne rubric como texto, lista solta, acceptedEvidence ou explicação.
 """.strip()
+
+
+_NULLABLE_STRING = {"type": ["string", "null"]}
+_NULLABLE_CONSTANT = {"type": ["string", "number", "boolean", "null"]}
+_OCCURRENCE_FIELDS = (
+    "bindOccurrence",
+    "insideRef",
+    "parentRef",
+    "outsideRef",
+    "beforeRef",
+    "afterRef",
+)
+
+
+def _rubric_requirement_schema():
+    properties = {
+        "type": {
+            "type": "string",
+            "enum": [
+                "ast_node",
+                "comparison",
+                "call",
+                "assignment",
+                "accumulation",
+                "operator",
+                "output_text",
+            ],
+        },
+        "node": _NULLABLE_STRING,
+        "name": _NULLABLE_STRING,
+        "constant": _NULLABLE_CONSTANT,
+        "variableBind": _NULLABLE_STRING,
+        "variableRef": _NULLABLE_STRING,
+        "ownerRef": _NULLABLE_STRING,
+        "targetBind": _NULLABLE_STRING,
+        "targetRef": _NULLABLE_STRING,
+        "sourceBind": _NULLABLE_STRING,
+        "sourceRef": _NULLABLE_STRING,
+        "operator": _NULLABLE_STRING,
+        "form": _NULLABLE_STRING,
+        "value": _NULLABLE_STRING,
+        "bindNode": _NULLABLE_STRING,
+        **{field: _NULLABLE_STRING for field in _OCCURRENCE_FIELDS},
+    }
+
+    def variant(requirement_type, **overrides):
+        variant_properties = {
+            field: dict(field_schema)
+            for field, field_schema in properties.items()
+        }
+        variant_properties["type"] = {"type": "string", "enum": [requirement_type]}
+        variant_properties.update(overrides)
+        return {
+            "type": "object",
+            "properties": variant_properties,
+            "required": list(variant_properties),
+            "additionalProperties": False,
+        }
+
+    variants = [
+        variant(
+            "ast_node",
+            node={"type": "string", "enum": [
+                "If", "While", "For", "FunctionDef", "Return",
+                "Assign", "AnnAssign", "AugAssign", "Expr",
+            ]},
+            bindNode={"type": "string"},
+        ),
+        variant(
+            "comparison",
+            name={"type": "string", "enum": ["==", "!=", "<", "<=", ">", ">="]},
+            variableBind={"type": "string"},
+            variableRef={"type": "null"},
+            ownerRef={"type": "string"},
+        ),
+        variant(
+            "comparison",
+            name={"type": "string", "enum": ["==", "!=", "<", "<=", ">", ">="]},
+            variableBind={"type": "null"},
+            variableRef={"type": "string"},
+            ownerRef={"type": "string"},
+        ),
+        variant(
+            "call", name={"type": "string"}, targetBind={"type": "string"}, targetRef={"type": "null"}
+        ),
+        variant(
+            "call", name={"type": "string"}, targetBind={"type": "null"}, targetRef={"type": "string"}
+        ),
+        variant(
+            "call", name={"type": "string"}, targetBind={"type": "null"}, targetRef={"type": "null"}
+        ),
+        variant(
+            "assignment", targetBind={"type": "string"}, targetRef={"type": "null"}
+        ),
+        variant(
+            "assignment", targetBind={"type": "null"}, targetRef={"type": "string"}
+        ),
+        variant(
+            "operator",
+            name={"type": "string", "enum": [
+                "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "%",
+                "+=", "-=", "*=", "/=", "%=",
+            ]},
+        ),
+        variant("output_text", value={"type": "string"}),
+    ]
+    for target_field, target_other in (("targetBind", "targetRef"), ("targetRef", "targetBind")):
+        for source_field, source_other in (("sourceBind", "sourceRef"), ("sourceRef", "sourceBind")):
+            for operator, form in (("+=", "augmented"), ("+", "self_add")):
+                variants.append(
+                    variant(
+                        "accumulation",
+                        **{
+                            target_field: {"type": "string"},
+                            target_other: {"type": "null"},
+                            source_field: {"type": "string"},
+                            source_other: {"type": "null"},
+                            "operator": {"type": "string", "enum": [operator]},
+                            "form": {"type": "string", "enum": [form]},
+                        },
+                    )
+                )
+    return {"anyOf": variants}
+
+
+RUBRIC_BLOCKS_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "exercise_rubric_blocks",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "blocks": {
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/block"},
+                }
+            },
+            "required": ["blocks"],
+            "additionalProperties": False,
+            "$defs": {
+                "requirement": _rubric_requirement_schema(),
+                "alternative": {
+                    "type": "object",
+                    "properties": {
+                        "allOf": {
+                            "type": "array",
+                            "items": {"$ref": "#/$defs/requirement"},
+                        }
+                    },
+                    "required": ["allOf"],
+                    "additionalProperties": False,
+                },
+                "rubric": {
+                    "type": "object",
+                    "properties": {
+                        "allOf": {
+                            "type": "array",
+                            "items": {"$ref": "#/$defs/requirement"},
+                        },
+                        "anyOf": {
+                            "type": "array",
+                            "items": {"$ref": "#/$defs/alternative"},
+                        },
+                    },
+                    "required": ["allOf", "anyOf"],
+                    "additionalProperties": False,
+                },
+                "block": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "mermaidNodeId": {"type": "string"},
+                        "label": {"type": "string"},
+                        "kind": {
+                            "type": "string",
+                            "enum": ["input", "output", "decision", "loop", "process", "function"],
+                        },
+                        "rubric": {"$ref": "#/$defs/rubric"},
+                        "hint": {"type": "string"},
+                    },
+                    "required": ["id", "mermaidNodeId", "label", "kind", "rubric", "hint"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+    },
+}
 
 
 def build_mermaid_generation_messages(prompt, reference_code, subject):
@@ -654,7 +844,7 @@ class OpenAIAssistantService:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
         response = self.client.chat.completions.create(
             model=self.model,
-            response_format={"type": "json_object"},
+            response_format=RUBRIC_BLOCKS_RESPONSE_FORMAT,
             messages=build_block_generation_messages(prompt, reference_code, subject, mermaid),
             temperature=0,
         )
@@ -741,7 +931,7 @@ class OpenAIAssistantService:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
         response = self.client.chat.completions.create(
             model=self.model,
-            response_format={"type": "json_object"},
+            response_format=RUBRIC_BLOCKS_RESPONSE_FORMAT,
             messages=build_rubric_upgrade_messages(exercise),
             temperature=0,
         )

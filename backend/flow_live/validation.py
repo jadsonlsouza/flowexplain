@@ -733,6 +733,12 @@ def normalize_requirements(requirements, label):
         requirement_type = requirement.get("type")
         if requirement_type not in REQUIREMENT_FIELDS:
             raise GeneratedPayloadError(f"unknown rubric requirement type: {requirement_type}")
+        requirement = {
+            field: value
+            for field, value in requirement.items()
+            if value is not None
+            or (field == "constant" and requirement_type in {"assignment", "comparison"})
+        }
         if (
             requirement_type == "comparison"
             and "owner" in requirement

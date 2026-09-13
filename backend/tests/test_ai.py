@@ -551,7 +551,55 @@ def test_openai_service_parses_each_staged_generation_response_as_json():
         payload = getattr(service, method_name)(*arguments)
 
         assert payload == expected_payload
-        assert client.chat.completions.calls[0]["response_format"] == {"type": "json_object"}
+        response_format = client.chat.completions.calls[0]["response_format"]
+        if method_name == "generate_blocks":
+            assert response_format["type"] == "json_schema"
+            assert response_format["json_schema"]["strict"] is True
+        else:
+            assert response_format == {"type": "json_object"}
+
+
+@pytest.mark.parametrize("method_name", ["generate_blocks", "regenerate_rubrics"])
+def test_rubric_generation_uses_strict_structured_output(method_name):
+    client = FakeClient(json.dumps({"blocks": staged_blocks_fixture()}))
+    service = OpenAIAssistantService(api_key="test", model="gpt-4o", client=client)
+
+    if method_name == "generate_blocks":
+        service.generate_blocks(
+            "Leia uma nota.",
+            "note = int(input())",
+            "Entrada",
+            staged_mermaid_fixture(),
+        )
+    else:
+        service.regenerate_rubrics(exercise_fixture())
+
+    response_format = client.chat.completions.calls[0]["response_format"]
+    requirement_schema = response_format["json_schema"]["schema"]["$defs"]["requirement"]
+
+    assert response_format["type"] == "json_schema"
+    assert response_format["json_schema"]["strict"] is True
+    assert "comparison" in json.dumps(requirement_schema)
+    assert "variableBind" in json.dumps(requirement_schema)
+    assert "variableRef" in json.dumps(requirement_schema)
+    assert "constant" in json.dumps(requirement_schema)
+    assert "ownerRef" in json.dumps(requirement_schema)
+    comparison_variants = [
+        variant
+        for variant in requirement_schema["anyOf"]
+        if variant["properties"]["type"]["enum"] == ["comparison"]
+    ]
+    assert len(comparison_variants) == 2
+    for variant in comparison_variants:
+        properties = variant["properties"]
+        assert variant["additionalProperties"] is False
+        assert set(variant["required"]) == set(properties)
+        assert properties["ownerRef"] == {"type": "string"}
+        assert "constant" in variant["required"]
+        assert {properties["variableBind"]["type"], properties["variableRef"]["type"]} == {
+            "string",
+            "null",
+        }
 
 
 def test_openai_service_requests_short_block_explanation():
@@ -629,11 +677,11 @@ def test_openai_service_regenerates_rubrics_as_json():
     assert client.chat.completions.calls == [
         {
             "model": "gpt-4o",
-                "response_format": {"type": "json_object"},
-                "messages": build_rubric_upgrade_messages(exercise_fixture()),
-                "temperature": 0,
-            }
-        ]
+            "response_format": ai.RUBRIC_BLOCKS_RESPONSE_FORMAT,
+            "messages": build_rubric_upgrade_messages(exercise_fixture()),
+            "temperature": 0,
+        }
+    ]
 
 
 def test_openai_service_generates_student_flow_as_json():

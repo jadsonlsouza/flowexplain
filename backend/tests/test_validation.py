@@ -581,6 +581,39 @@ def test_normalize_rejects_unbound_comparison_requirement():
         normalize_generated_payload(payload, "Prompt", "while n != 0: pass")
 
 
+def test_normalize_discards_nullable_structured_output_fields():
+    mermaid = 'flowchart TD\nA(["Início"])\nB[/"Ler número"/]\nC(["Fim"])\nA --> B\nB --> C'
+    generated = {
+        "blocks": [
+            {
+                "id": "read_number",
+                "mermaidNodeId": "B",
+                "label": "Ler número",
+                "kind": "input",
+                "rubric": {
+                    "allOf": [
+                        {
+                            "type": "call",
+                            "name": "input",
+                            "node": None,
+                            "constant": None,
+                            "targetBind": None,
+                            "targetRef": None,
+                            "insideRef": None,
+                        }
+                    ],
+                    "anyOf": [],
+                },
+                "hint": "Leia o valor informado.",
+            }
+        ]
+    }
+
+    normalized = normalize_generated_blocks(generated, mermaid)
+
+    assert normalized[0]["rubric"]["allOf"] == [{"type": "call", "name": "input"}]
+
+
 def test_normalize_rejects_rubric_reference_declared_later_or_never_declared():
     payload = valid_payload()
     payload["blocks"].append(
@@ -684,7 +717,10 @@ def test_normalize_rejects_invalid_assignment_and_accumulation_string_selectors(
     payload = valid_payload()
     payload["blocks"][0]["rubric"] = {"allOf": [requirement], "anyOf": []}
 
-    with pytest.raises(GeneratedPayloadError, match="must be a non-empty string"):
+    with pytest.raises(
+        GeneratedPayloadError,
+        match="must be a non-empty string|must contain at least one selector",
+    ):
         normalize_generated_payload(payload, "Prompt", "total = 0")
 
 
