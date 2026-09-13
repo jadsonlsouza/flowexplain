@@ -5,6 +5,7 @@ import pytest
 from flow_live.validation import (
     GeneratedPayloadError,
     assemble_generated_payload,
+    extract_terminal_final_answer,
     extract_mermaid_node_ids,
     normalize_generated_blocks,
     normalize_generated_explanations,
@@ -341,6 +342,21 @@ def test_normalize_derives_the_complete_trailing_output_sequence_for_terminal_an
 
     normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
     assert normalized["terminalExplanation"]["finalAnswer"] == "print('Total: ', end='')\nprint(n * 2)"
+
+
+def test_extract_terminal_answer_keeps_a_final_conditional_output_block():
+    source = (
+        "nota = int(input())\n"
+        "if nota >= 7:\n"
+        "    print('Aprovado')\n"
+        "else:\n"
+        "    print('Reprovado')"
+    )
+
+    answer, source_lines = extract_terminal_final_answer(source)
+
+    assert answer == "if nota >= 7:\n    print('Aprovado')\nelse:\n    print('Reprovado')"
+    assert source_lines == [2, 3, 4, 5]
 
 
 def test_normalize_rejects_canonical_payload_missing_a_nonterminal_mermaid_node():

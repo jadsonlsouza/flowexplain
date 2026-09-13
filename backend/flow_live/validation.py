@@ -617,7 +617,7 @@ def extract_terminal_final_answer(reference_code):
         raise GeneratedPayloadError("terminalExplanation requires valid referenceCode.") from error
     trailing_outputs = []
     for statement in reversed(tree.body):
-        if not is_print_statement(statement):
+        if not is_response_producing_statement(statement):
             break
         trailing_outputs.append(statement)
     if not trailing_outputs:
@@ -633,6 +633,19 @@ def is_print_statement(statement):
         and isinstance(statement.value, ast.Call)
         and isinstance(statement.value.func, ast.Name)
         and statement.value.func.id == "print"
+    )
+
+
+def is_response_producing_statement(statement):
+    if is_print_statement(statement):
+        return True
+
+    control_statements = (ast.If, ast.For, ast.While, ast.Try, ast.With)
+    match_statement = getattr(ast, "Match", None)
+    if match_statement is not None:
+        control_statements += (match_statement,)
+    return isinstance(statement, control_statements) and any(
+        is_print_statement(candidate) for candidate in ast.walk(statement)
     )
 
 
