@@ -772,13 +772,14 @@ def legacy_sales_payload():
 
 
 def test_create_app_uses_configured_database_path(monkeypatch, tmp_path):
-    paths = []
+    arguments = []
+    created = object()
 
-    class FakeStore:
-        def __init__(self, database_path):
-            paths.append(database_path)
+    def fake_create_store(database_url, database_path):
+        arguments.append((database_url, database_path))
+        return created
 
-    monkeypatch.setattr("flow_live.app.ExerciseStore", FakeStore)
+    monkeypatch.setattr("flow_live.app.create_store", fake_create_store)
 
     create_app(
         {
@@ -789,7 +790,7 @@ def test_create_app_uses_configured_database_path(monkeypatch, tmp_path):
         }
     )
 
-    assert paths == [str(tmp_path / "configured.sqlite")]
+    assert arguments == [(None, str(tmp_path / "configured.sqlite"))]
 
 
 def test_create_draft_approve_and_fetch_for_practice(client):

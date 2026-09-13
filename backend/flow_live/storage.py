@@ -235,7 +235,7 @@ class ExerciseStore:
             if current is None:
                 raise KeyError("Exercise not found.")
 
-            generation_payload = json.loads(current["generation_payload_json"])
+            generation_payload = decode_json(current["generation_payload_json"])
             generation_payload["blocks"] = blocks
             self._replace_block_rows(conn, exercise_id, blocks)
             conn.execute(
@@ -492,7 +492,7 @@ class ExerciseStore:
 
         questions = []
         for row in snapshot_rows:
-            snapshot = json.loads(row["snapshot_json"])
+            snapshot = decode_json(row["snapshot_json"])
             review = reviews.get(row["exercise_id"])
             question = dict(snapshot)
             question["generalReview"] = (
@@ -677,7 +677,7 @@ class ExerciseStore:
         rows = []
         for session in sessions:
             for snapshot_row in snapshots:
-                snapshot = json.loads(snapshot_row["snapshot_json"])
+                snapshot = decode_json(snapshot_row["snapshot_json"])
                 general_review = reviews_by_key.get((session["id"], snapshot["id"]))
                 terminal_explanation = snapshot.get("terminalExplanation") or {}
                 for block in evaluator_review_blocks(snapshot):
@@ -828,11 +828,11 @@ def serialize_exercise(row, blocks, examples):
             "mermaidNodeId": block["mermaid_node_id"],
             "label": block["label"],
             "kind": block["kind"],
-            "rubric": json.loads(block["rubric_json"]),
+            "rubric": decode_json(block["rubric_json"]),
             "hint": block["hint"],
         }
         if block["explanation_json"] is not None:
-            serialized_block["explanation"] = json.loads(block["explanation_json"])
+            serialized_block["explanation"] = decode_json(block["explanation_json"])
         serialized_blocks.append(serialized_block)
     serialized_blocks = add_inferred_blocks(row["mermaid"], serialized_blocks)
 
@@ -843,7 +843,7 @@ def serialize_exercise(row, blocks, examples):
         "prompt": row["prompt"],
         "referenceCode": row["reference_code"],
         "mermaid": normalize_mermaid_node_shapes(row["mermaid"], serialized_blocks),
-        "generationPayload": json.loads(row["generation_payload_json"]),
+        "generationPayload": decode_json(row["generation_payload_json"]),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "approved_at": row["approved_at"],
@@ -861,7 +861,7 @@ def serialize_exercise(row, blocks, examples):
         ],
     }
     if row["terminal_explanation_json"] is not None:
-        exercise["terminalExplanation"] = json.loads(row["terminal_explanation_json"])
+        exercise["terminalExplanation"] = decode_json(row["terminal_explanation_json"])
     return exercise
 
 
@@ -1003,18 +1003,24 @@ def ensure_snapshot_exercise(conn, session_id, exercise_id):
     ).fetchone()
     if snapshot is None:
         raise KeyError("Exercise not found in evaluator batch.")
-    return json.loads(snapshot["snapshot_json"])
+    return decode_json(snapshot["snapshot_json"])
 
 
 def serialize_json_field(value):
     return json.dumps(value, ensure_ascii=False) if value is not None else None
 
 
+def decode_json(value):
+    if isinstance(value, (dict, list)):
+        return value
+    return json.loads(value)
+
+
 def serialize_rubric_candidate(row):
     return {
         "token": row["token"],
         "exerciseId": row["exercise_id"],
-        "blocks": json.loads(row["blocks_json"]),
+        "blocks": decode_json(row["blocks_json"]),
         "attempt": row["attempt"],
     }
 

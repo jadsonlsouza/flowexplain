@@ -10,7 +10,7 @@ from flask import Flask, jsonify, request, send_file
 try:
     from .ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
     from .generation import GenerationStageError, generate_complete_exercise
-    from .storage import ExerciseStore
+    from .store_factory import create_store
     from .student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
     from .natural_language_validation import NaturalLanguageEvaluationError, normalize_natural_language_evaluation
     from .validation import (
@@ -22,7 +22,7 @@ try:
 except ImportError:  # pragma: no cover - supports `python backend/flow_live/app.py`
     from flow_live.ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
     from flow_live.generation import GenerationStageError, generate_complete_exercise
-    from flow_live.storage import ExerciseStore
+    from flow_live.store_factory import create_store
     from flow_live.student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
     from flow_live.natural_language_validation import NaturalLanguageEvaluationError, normalize_natural_language_evaluation
     from flow_live.validation import (
@@ -132,6 +132,7 @@ def create_app(test_config=None):
     default_db = Path(__file__).resolve().parent.parent / "data" / "fluxograma_live.sqlite"
     app.config.from_mapping(
         DATABASE_PATH=os.getenv("DATABASE_PATH", str(default_db)),
+        DATABASE_URL=os.getenv("DATABASE_URL"),
         PUBLIC_BASE_URL=os.getenv("PUBLIC_BASE_URL", "http://localhost:5173"),
         GENERATOR=None,
         ASSISTANT=None,
@@ -139,7 +140,7 @@ def create_app(test_config=None):
     if test_config:
         app.config.update(test_config)
 
-    store = ExerciseStore(app.config["DATABASE_PATH"])
+    store = create_store(app.config.get("DATABASE_URL"), app.config["DATABASE_PATH"])
     generator = app.config["GENERATOR"] or OpenAIAssistantService()
     assistant = app.config["ASSISTANT"] or generator
     app.extensions["exercise_store"] = store

@@ -1,0 +1,107 @@
+import os
+
+import pytest
+
+from flow_live.postgres_storage import PostgresExerciseStore
+from flow_live.store_factory import create_store
+from flow_live.storage import ExerciseStore
+from test_storage import canonical_payload, create_approved_exercise, precise_blocks
+
+
+POSTGRES_URL = os.getenv("POSTGRES_TEST_DATABASE_URL")
+requires_postgres = pytest.mark.skipif(
+    not POSTGRES_URL, reason="PostgreSQL test database is not configured"
+)
+
+
+def test_create_store_uses_sqlite_without_database_url(tmp_path):
+    store = create_store(None, str(tmp_path / "local.sqlite"))
+
+    assert isinstance(store, ExerciseStore)
+
+
+def test_create_store_uses_postgres_when_database_url_is_set(monkeypatch):
+    created = object()
+    monkeypatch.setattr("flow_live.store_factory.PostgresExerciseStore", lambda url: created)
+
+    assert create_store("postgresql://example", "unused.sqlite") is created
+
+
+@pytest.fixture()
+def store():
+    instance = PostgresExerciseStore(POSTGRES_URL)
+    tables = (
+        "evaluator_block_reviews, evaluator_reviews, evaluator_sessions, "
+        "evaluator_batch_exercises, evaluator_batches, rubric_candidates, "
+        "test_examples, flow_blocks, exercises, subjects cascade"
+    )
+    with instance.connect() as connection:
+        connection.execute(f"truncate {tables}")
+        connection.commit()
+    yield instance
+    with instance.connect() as connection:
+        connection.execute(f"truncate {tables}")
+        connection.commit()
+
+
+@requires_postgres
+def test_postgres_draft_approval_and_subject_listing(store):
+    exercise_id = store.create_draft(canonical_payload())
+    draft = store.get_exercise(exercise_id)
+    approved = store.approve_exercise(exercise_id)
+
+    assert draft["status"] == "draft"
+    assert approved["status"] == "approved"
+    assert store.list_subjects() == [
+        {"id": draft["subject"]["id"], "name": "Laços", "exercise_count": 1}
+    ]
+
+
+@requires_postgres
+def test_postgres_block_replacement_rolls_back_on_duplicate_block(store):
+    exercise_id = store.create_draft(canonical_payload())
+    original = store.get_exercise(exercise_id)
+    duplicate_blocks = [precise_blocks()[0], precise_blocks()[0]]
+
+    with pytest.raises(Exception):
+        store.replace_blocks(exercise_id, duplicate_blocks)
+
+    assert store.get_exercise(exercise_id) == original
+
+
+@requires_postgres
+def test_postgres_batch_deletion_keeps_catalog_exercise(store):
+    exercise_id = create_approved_exercise(store)
+    batch = store.create_evaluator_batch("Lote A", [exercise_id])
+    session = store.open_evaluator_session(batch["accessCode"], "Ana")
+    store.save_evaluator_general_review(session["id"], exercise_id, "Fluxo claro.")
+
+    store.delete_evaluator_batch(batch["id"])
+
+    assert store.get_exercise(exercise_id)["id"] == exercise_id
+    assert store.list_evaluator_batches() == []
+
+
+@requires_postgres
+def test_postgres_reopens_same_reviewer_session(store):
+    exercise_id = create_approved_exercise(store)
+    batch = store.create_evaluator_batch("Lote", [exercise_id])
+
+    opened = store.open_evaluator_session(batch["accessCode"], "  Ana Silva  ")
+    resumed = store.open_evaluator_session(batch["accessCode"], "Ana   Silva")
+
+    assert resumed == opened
+
+
+@requires_postgres
+def test_postgres_exports_reviews_from_all_batches(store):
+    first_exercise_id = create_approved_exercise(store, "Primeira")
+    second_exercise_id = create_approved_exercise(store, "Segunda")
+    first_batch = store.create_evaluator_batch("Lote A", [first_exercise_id])
+    second_batch = store.create_evaluator_batch("Lote B", [second_exercise_id])
+    store.open_evaluator_session(first_batch["accessCode"], "Ana")
+    store.open_evaluator_session(second_batch["accessCode"], "Bruno")
+
+    rows = store.export_all_evaluator_batches()
+
+    assert {row["batchId"] for row in rows} == {first_batch["id"], second_batch["id"]}
