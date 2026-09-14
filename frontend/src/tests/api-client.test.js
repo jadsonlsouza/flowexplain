@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ApiClient } from '../api/client.js';
 
 describe('ApiClient', () => {
@@ -20,6 +22,19 @@ describe('ApiClient', () => {
 
     expect(subjects).toEqual([{ id: 's1', name: 'Laços' }]);
     expect(fetch).toHaveBeenCalledWith('http://localhost:4000/api/subjects', expect.objectContaining({ headers: expect.any(Object) }));
+  });
+
+  it('uses the Cloud Run URL supplied at build time', () => {
+    const client = new ApiClient('https://fluxograma-api-abc-uc.a.run.app/');
+
+    expect(client.baseUrl).toBe('https://fluxograma-api-abc-uc.a.run.app');
+  });
+
+  it('does not contain a Supabase URL or service key configuration', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/api/client.js'), 'utf8');
+
+    expect(source).not.toContain('SUPABASE_SERVICE_ROLE');
+    expect(source).not.toContain('createClient(');
   });
 
   it('throws backend error messages', async () => {

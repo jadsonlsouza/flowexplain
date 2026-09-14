@@ -62,6 +62,24 @@ npm run dev
 
 Frontend: `http://localhost:5173`
 
+### Deploy Do Frontend Na Vercel
+
+Importe o repositório `jads0n/flowexplain` na Vercel, defina `frontend` como
+**Root Directory** e selecione o preset **Vite**. Configure somente a variável
+de ambiente abaixo no projeto Vercel:
+
+| Variável | Produção | Preview |
+| --- | --- | --- |
+| `VITE_API_BASE_URL` | URL pública da API no Cloud Run | URL apropriada da API de preview |
+
+Por exemplo: `https://your-cloud-run-service.a.run.app`. O frontend não recebe
+`OPENAI_API_KEY`, `DATABASE_URL`, chaves do Supabase ou qualquer segredo do
+servidor. Quando `VITE_API_BASE_URL` é omitida no desenvolvimento local, o
+cliente usa `http://localhost:4000`.
+
+Um push na branch de produção configurada na Vercel cria o deploy de produção;
+as demais branches recebem deploys de preview.
+
 ## Testes
 
 ```bash

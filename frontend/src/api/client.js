@@ -1,4 +1,5 @@
 export class ApiClient {
+  // This build-time URL is the only deployment configuration exposed to the browser.
   constructor(baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000') {
     this.baseUrl = baseUrl.replace(/\/$/, '');
   }
