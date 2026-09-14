@@ -20,6 +20,17 @@ PYTHONPATH=backend python backend/flow_live/app.py
 
 Backend: `http://localhost:4000`
 
+### Variáveis de ambiente da API
+
+| Variável | Uso |
+| --- | --- |
+| `DATABASE_URL` | **Somente servidor.** URL de conexão PostgreSQL/Supabase usada em produção. Sem ela, o desenvolvimento local usa `DATABASE_PATH` com SQLite. |
+| `OPENAI_API_KEY` | **Somente servidor.** Chave usada pelo backend para gerar exercícios, explicações e avaliações com IA. Nunca a exponha no frontend. |
+| `ALLOWED_ORIGINS` | Lista de origens web permitidas, separadas por vírgula. Em desenvolvimento, o padrão é `http://localhost:5173`; em produção é obrigatória. |
+| `PUBLIC_BASE_URL` | URL pública do frontend usada ao compor links compartilháveis. |
+| `FLASK_ENV` | Use `production` no Cloud Run. Nesse modo, a API não inicia sem `DATABASE_URL` e `ALLOWED_ORIGINS`. |
+| `PORT` | Porta HTTP em que a API escuta. O Cloud Run a fornece automaticamente; o servidor de produção deve respeitá-la. |
+
 ## Frontend
 
 ```bash

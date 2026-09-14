@@ -2027,12 +2027,13 @@ def test_evaluator_batch_delete_is_allowed_by_cors_preflight(client):
     response = client.options(
         "/api/evaluator/batches/batch-id",
         headers={
-            "Origin": "http://127.0.0.1:5182",
+            "Origin": "http://localhost:5173",
             "Access-Control-Request-Method": "DELETE",
         },
     )
 
     assert response.status_code == 200
+    assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
     assert "DELETE" in response.headers["Access-Control-Allow-Methods"]
 
 

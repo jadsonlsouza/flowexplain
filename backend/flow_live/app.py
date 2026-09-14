@@ -9,6 +9,7 @@ from flask import Flask, jsonify, request, send_file
 
 try:
     from .ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
+    from .cors import configure_cors, parse_allowed_origins
     from .generation import GenerationStageError, generate_complete_exercise
     from .store_factory import create_store
     from .student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
@@ -21,6 +22,7 @@ try:
     )
 except ImportError:  # pragma: no cover - supports `python backend/flow_live/app.py`
     from flow_live.ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
+    from flow_live.cors import configure_cors, parse_allowed_origins
     from flow_live.generation import GenerationStageError, generate_complete_exercise
     from flow_live.store_factory import create_store
     from flow_live.student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
@@ -36,12 +38,6 @@ try:
     from dotenv import load_dotenv
 except ImportError:  # pragma: no cover
     load_dotenv = None
-
-try:
-    from flask_cors import CORS
-except ImportError:  # pragma: no cover
-    CORS = None
-
 
 def clean(value):
     return str(value or "").strip()
@@ -116,30 +112,30 @@ def create_app(test_config=None):
         load_dotenv()
 
     app = Flask(__name__)
-    if CORS is not None:
-        CORS(app)
-
-    @app.after_request
-    def add_cors_headers(response):
-        if "Access-Control-Allow-Origin" not in response.headers:
-            response.headers["Access-Control-Allow-Origin"] = "*"
-        if "Access-Control-Allow-Headers" not in response.headers:
-            response.headers["Access-Control-Allow-Headers"] = "Content-Type"
-        if "Access-Control-Allow-Methods" not in response.headers:
-            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
-        return response
-
     default_db = Path(__file__).resolve().parent.parent / "data" / "fluxograma_live.sqlite"
     app.config.from_mapping(
         DATABASE_PATH=os.getenv("DATABASE_PATH", str(default_db)),
         DATABASE_URL=os.getenv("DATABASE_URL"),
+        ALLOWED_ORIGINS=os.getenv("ALLOWED_ORIGINS", "http://localhost:5173"),
         PUBLIC_BASE_URL=os.getenv("PUBLIC_BASE_URL", "http://localhost:5173"),
+        FLASK_ENV=os.getenv("FLASK_ENV", "development"),
         GENERATOR=None,
         ASSISTANT=None,
     )
     if test_config:
         app.config.update(test_config)
 
+    origins = parse_allowed_origins(app.config.get("ALLOWED_ORIGINS"))
+    production = clean(app.config.get("FLASK_ENV")).lower() == "production"
+    configured_origins = os.getenv("ALLOWED_ORIGINS") or (
+        test_config and "ALLOWED_ORIGINS" in test_config
+    )
+    if production and not clean(app.config.get("DATABASE_URL")):
+        raise RuntimeError("DATABASE_URL is required in production.")
+    if production and (not origins or not configured_origins):
+        raise RuntimeError("ALLOWED_ORIGINS is required in production.")
+
+    configure_cors(app, origins)
     store = create_store(app.config.get("DATABASE_URL"), app.config["DATABASE_PATH"])
     generator = app.config["GENERATOR"] or OpenAIAssistantService()
     assistant = app.config["ASSISTANT"] or generator
