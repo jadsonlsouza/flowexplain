@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 
 const props = defineProps({
   api: {
@@ -12,7 +12,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['approved']);
+const emit = defineEmits(['approved', 'saved', 'cancelled']);
 
 const editable = reactive({
   title: '',
@@ -25,6 +25,7 @@ const editable = reactive({
 });
 const loading = ref(false);
 const error = ref('');
+const isPublished = computed(() => props.draft.status === 'approved');
 
 function applyDraft(draft) {
   const payload = draft.generationPayload || {};
@@ -59,6 +60,7 @@ async function saveDraft() {
   try {
     const saved = await props.api.updateDraft(props.draft.id, buildUpdatePayload());
     applyDraft(saved || props.draft);
+    emit('saved', saved || props.draft);
   } catch (err) {
     error.value = err.message || 'Nao foi possivel salvar o rascunho.';
   } finally {
@@ -85,7 +87,7 @@ async function approveDraft() {
   <section class="panel stack">
     <div class="section-heading">
       <p class="eyebrow">Revisão</p>
-      <h2>Revisar rascunho</h2>
+      <h2>{{ isPublished ? 'Editar questão' : 'Revisar rascunho' }}</h2>
     </div>
 
     <div class="form-grid">
@@ -138,12 +140,18 @@ async function approveDraft() {
     </div>
 
     <p v-if="error" class="status status-error">{{ error }}</p>
+    <p v-if="isPublished" class="status status-info">
+      Alterações em enunciado, código, Mermaid, blocos ou exemplos exigem nova aprovação.
+    </p>
 
     <div class="button-row">
-      <button class="button secondary" type="button" :disabled="loading" @click="saveDraft">
-        {{ loading ? 'Salvando...' : 'Salvar' }}
+      <button class="button secondary" type="button" :disabled="loading" @click="emit('cancelled')">
+        Cancelar
       </button>
-      <button class="button primary" type="button" :disabled="loading" @click="approveDraft">
+      <button class="button secondary" type="button" :disabled="loading" @click="saveDraft">
+        {{ loading ? 'Salvando...' : 'Salvar alterações' }}
+      </button>
+      <button v-if="!isPublished" class="button primary" type="button" :disabled="loading" @click="approveDraft">
         {{ loading ? 'Aprovando...' : 'Aprovar exercício' }}
       </button>
     </div>

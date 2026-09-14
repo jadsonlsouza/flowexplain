@@ -263,8 +263,30 @@ pre,
   min-height: 92px;
 }
 
-.catalog-card:hover,
+.exercise-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.exercise-card-open {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+}
+
 .exercise-card:hover,
+.exercise-card:focus-within {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.catalog-card:hover,
 .catalog-card.active {
   border-color: #2563eb;
   background: #eff6ff;
@@ -306,6 +328,12 @@ pre,
   border: 1px solid #fecaca;
   background: #fef2f2;
   color: #991b1b;
+}
+
+.status-info {
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 
 .status-success {

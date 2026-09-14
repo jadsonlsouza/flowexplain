@@ -76,6 +76,15 @@ function openExercise(exerciseId) {
   currentView.value = 'practice';
 }
 
+async function editExercise(exerciseId) {
+  try {
+    currentDraft.value = await api.getExercise(exerciseId);
+    currentView.value = 'review';
+  } catch {
+    currentView.value = 'catalog';
+  }
+}
+
 function setPracticeAnswerModes(modes) {
   practiceAnswerModes.value = Array.isArray(modes) ? modes : [];
   if (!practiceAnswerModes.value.some(({ value }) => value === practiceAnswerMode.value)) {
@@ -138,6 +147,7 @@ onBeforeUnmount(() => {
       v-if="currentView === 'catalog'"
       :api="api"
       @open-exercise="openExercise"
+      @edit-exercise="editExercise"
     />
     <CreateExerciseView
       v-else-if="currentView === 'create'"
@@ -159,6 +169,8 @@ onBeforeUnmount(() => {
       :api="api"
       :draft="currentDraft"
       @approved="showCatalog"
+      @saved="reviewDraft"
+      @cancelled="showCatalog"
     />
     <PracticeView
       v-else

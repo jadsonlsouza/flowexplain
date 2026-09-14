@@ -1372,7 +1372,7 @@ def test_missing_exercise_get_returns_404(client):
     assert response.status_code == 404
 
 
-def test_update_approved_draft_returns_409(client):
+def test_update_approved_exercise_keeps_publication_when_content_is_unchanged(client):
     created = client.post(
         "/api/exercises/drafts",
         json={
@@ -1386,7 +1386,8 @@ def test_update_approved_draft_returns_409(client):
 
     response = client.put(f"/api/exercises/{created['id']}", json=created["generationPayload"])
 
-    assert response.status_code == 409
+    assert response.status_code == 200
+    assert response.get_json()["exercise"]["status"] == "approved"
 
 
 def test_create_draft_missing_ai_config_returns_503(monkeypatch, tmp_path):

@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue';
+import { Pencil } from 'lucide-vue-next';
 
 const props = defineProps({
   api: {
@@ -8,7 +9,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['open-exercise']);
+const emit = defineEmits(['open-exercise', 'edit-exercise']);
 
 const subjects = ref([]);
 const exercises = ref([]);
@@ -92,16 +93,26 @@ onMounted(loadSubjects);
     <div v-if="selectedSubject" class="stack">
       <h3 class="subheading">{{ selectedSubject.name }}</h3>
       <div class="catalog-grid">
-        <button
+        <article
           v-for="exercise in exercises"
           :key="exercise.id"
           class="exercise-card"
-          type="button"
-          @click="emit('open-exercise', exercise.id)"
         >
-          <strong>{{ exercise.title || exercise.name || 'Exercício sem título' }}</strong>
-          <span>{{ exercise.status || 'Publicado' }}</span>
-        </button>
+          <button class="exercise-card-open" type="button" @click="emit('open-exercise', exercise.id)">
+            <strong>{{ exercise.title || exercise.name || 'Exercício sem título' }}</strong>
+            <span>{{ exercise.status || 'Publicado' }}</span>
+          </button>
+          <button
+            class="icon-button"
+            type="button"
+            :aria-label="`Editar ${exercise.title || exercise.name || 'exercício'}`"
+            title="Editar questão"
+            :data-testid="`edit-exercise-${exercise.id}`"
+            @click="emit('edit-exercise', exercise.id)"
+          >
+            <Pencil :size="17" aria-hidden="true" />
+          </button>
+        </article>
         <p v-if="loadingExercises" class="muted">Carregando exercícios...</p>
         <p v-else-if="!exercises.length" class="muted">Nenhum exercício neste assunto.</p>
       </div>

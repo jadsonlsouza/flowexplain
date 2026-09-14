@@ -110,6 +110,17 @@ create table if not exists evaluator_block_reviews (
 """
 
 
+REAPPROVAL_FIELDS = ("prompt", "referenceCode", "mermaid", "blocks", "examples")
+
+
+def requires_reapproval(current_payload, updated_payload):
+    """Content changes need a new approval; naming and subject changes do not."""
+    return any(
+        current_payload.get(field) != updated_payload.get(field)
+        for field in REAPPROVAL_FIELDS
+    )
+
+
 class ExerciseStore:
     def __init__(self, database_path):
         self.database_path = Path(database_path)
@@ -150,17 +161,22 @@ class ExerciseStore:
     def update_draft(self, exercise_id, payload):
         now = utc_now()
         with self.connect() as conn:
-            current = conn.execute("select status from exercises where id = ?", (exercise_id,)).fetchone()
+            current = conn.execute(
+                "select status, approved_at, generation_payload_json from exercises where id = ?",
+                (exercise_id,),
+            ).fetchone()
             if current is None:
                 raise KeyError("Exercise not found.")
-            if current["status"] != "draft":
-                raise ValueError("Only draft exercises can be edited.")
+            reapprove = current["status"] == "approved" and requires_reapproval(
+                decode_json(current["generation_payload_json"]), payload
+            )
             subject_id = self._ensure_subject(conn, payload["subject"], now)
             conn.execute(
                 """
                 update exercises
                    set subject_id = ?, title = ?, prompt = ?, reference_code = ?,
-                       mermaid = ?, generation_payload_json = ?, terminal_explanation_json = ?, updated_at = ?
+                       mermaid = ?, generation_payload_json = ?, terminal_explanation_json = ?,
+                       status = ?, approved_at = ?, updated_at = ?
                  where id = ?
                 """,
                 (
@@ -173,6 +189,8 @@ class ExerciseStore:
                     json.dumps(payload["terminalExplanation"], ensure_ascii=False)
                     if "terminalExplanation" in payload
                     else None,
+                    "draft" if reapprove else current["status"],
+                    None if reapprove else current["approved_at"],
                     now,
                     exercise_id,
                 ),

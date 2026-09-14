@@ -18,6 +18,7 @@ from .storage import (
     create_access_code,
     decode_json,
     get_exercise_from_connection,
+    requires_reapproval,
     serialize_exercise_snapshot,
     utc_now,
     validate_exercise_ids,
@@ -205,19 +206,21 @@ class PostgresExerciseStore(ExerciseStore):
         with self.connect() as conn:
             with conn.transaction():
                 current = conn.execute(
-                    "select status from exercises where id = %s", (exercise_id,)
+                    "select status, approved_at, generation_payload_json from exercises where id = %s",
+                    (exercise_id,),
                 ).fetchone()
                 if current is None:
                     raise KeyError("Exercise not found.")
-                if current["status"] != "draft":
-                    raise ValueError("Only draft exercises can be edited.")
+                reapprove = current["status"] == "approved" and requires_reapproval(
+                    decode_json(current["generation_payload_json"]), payload
+                )
                 subject_id = self._ensure_subject(conn, payload["subject"], now)
                 conn.execute(
                     """
                     update exercises
                        set subject_id = %s, title = %s, prompt = %s, reference_code = %s,
                            mermaid = %s, generation_payload_json = %s, terminal_explanation_json = %s,
-                           updated_at = %s
+                           status = %s, approved_at = %s, updated_at = %s
                      where id = %s
                     """,
                     (
@@ -228,6 +231,8 @@ class PostgresExerciseStore(ExerciseStore):
                         payload["mermaid"],
                         Jsonb(payload),
                         Jsonb(payload["terminalExplanation"]) if "terminalExplanation" in payload else None,
+                        "draft" if reapprove else current["status"],
+                        None if reapprove else current["approved_at"],
                         now,
                         exercise_id,
                     ),

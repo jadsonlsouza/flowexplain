@@ -270,13 +270,31 @@ def test_approve_exercise_raises_for_missing_exercise(tmp_path):
         store.approve_exercise("missing")
 
 
-def test_update_draft_raises_for_approved_exercise(tmp_path):
+def test_update_approved_exercise_keeps_publication_for_title_only_changes(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = store.create_draft(sample_payload())
+    approved = store.approve_exercise(exercise_id)
+    renamed = sample_payload()
+    renamed["title"] = "Somar todos os pares"
+
+    saved = store.update_draft(exercise_id, renamed)
+
+    assert saved["status"] == "approved"
+    assert saved["approved_at"] == approved["approved_at"]
+    assert saved["title"] == "Somar todos os pares"
+
+
+def test_update_approved_exercise_reopens_for_content_changes(tmp_path):
     store = ExerciseStore(tmp_path / "db.sqlite")
     exercise_id = store.create_draft(sample_payload())
     store.approve_exercise(exercise_id)
+    edited = sample_payload()
+    edited["prompt"] = "Leia números e some apenas os pares positivos."
 
-    with pytest.raises(ValueError, match="Only draft exercises can be edited."):
-        store.update_draft(exercise_id, sample_payload())
+    saved = store.update_draft(exercise_id, edited)
+
+    assert saved["status"] == "draft"
+    assert saved["approved_at"] is None
 
 
 def canonical_payload(title="Somar pares"):

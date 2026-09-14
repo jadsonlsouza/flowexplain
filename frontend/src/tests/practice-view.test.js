@@ -93,6 +93,26 @@ describe('App teacher workflow', () => {
       listExercises: vi.fn(async () => [
         { id: 'ex-1', title: 'Soma pares', status: 'Publicado' },
       ]),
+      getExercise: vi.fn(async () => ({
+        id: 'ex-1',
+        status: 'approved',
+        title: 'Soma pares',
+        subject: { name: 'Laços' },
+        prompt: 'Leia números e some os pares.',
+        referenceCode: 'print(4)',
+        mermaid: 'flowchart TD',
+        blocks: [{ id: 'b1', label: 'Entrada', description: 'Ler n' }],
+        examples: [],
+        generationPayload: {
+          title: 'Soma pares',
+          subject: 'Laços',
+          prompt: 'Leia números e some os pares.',
+          referenceCode: 'print(4)',
+          mermaid: 'flowchart TD',
+          blocks: [{ id: 'b1', label: 'Entrada', description: 'Ler n' }],
+          examples: [],
+        },
+      })),
       createDraft: vi.fn(async () => ({
         id: 'draft-1',
         title: 'Soma guiada',
@@ -142,9 +162,24 @@ describe('App teacher workflow', () => {
     expect(mockApi.listExercises).toHaveBeenCalledWith('loops');
     expect(wrapper.text()).toContain('Soma pares');
 
-    await wrapper.get('button.exercise-card').trigger('click');
+    await wrapper.get('button.exercise-card-open').trigger('click');
 
     expect(wrapper.text()).toContain('Prática aberta: ex-1');
+  });
+
+  it('opens a catalog exercise in the full editor', async () => {
+    const wrapper = mount(App);
+    await flushPromises();
+
+    await wrapper.get('button.catalog-card').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="edit-exercise-ex-1"]').trigger('click');
+    await flushPromises();
+
+    expect(mockApi.getExercise).toHaveBeenCalledWith('ex-1');
+    expect(wrapper.text()).toContain('Editar questão');
+    expect(wrapper.find('input').element.value).toBe('Soma pares');
+    expect(wrapper.findAll('textarea')[0].element.value).toBe('Leia números e some os pares.');
   });
 
   it('opens the evaluator-only experience from the public hash link', async () => {
@@ -196,7 +231,7 @@ describe('App teacher workflow', () => {
 
     await wrapper.get('button.catalog-card').trigger('click');
     await flushPromises();
-    await wrapper.get('button.exercise-card').trigger('click');
+    await wrapper.get('button.exercise-card-open').trigger('click');
     await wrapper.get('[data-testid="emit-answer-modes"]').trigger('click');
 
     expect(wrapper.find('[data-testid="app-answer-mode-select"]').exists()).toBe(true);
@@ -236,7 +271,7 @@ describe('App teacher workflow', () => {
 
     await wrapper.findAll('input')[0].setValue('Soma editada');
     await wrapper.findAll('textarea')[2].setValue('flowchart LR');
-    await wrapper.get('button.secondary').trigger('click');
+    await wrapper.findAll('button').find((button) => button.text() === 'Salvar alterações').trigger('click');
     await flushPromises();
 
     expect(mockApi.updateDraft).toHaveBeenCalledWith('draft-1', expect.objectContaining({
