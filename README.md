@@ -20,6 +20,27 @@ PYTHONPATH=backend python backend/flow_live/app.py
 
 Backend: `http://localhost:4000`
 
+### Validacao Local Do Container Cloud Run
+
+Construa a imagem a partir da raiz do repositório e inicie a API na porta que
+o Cloud Run fornece. Para a validação local abaixo, `FLASK_ENV=development`
+mantém o banco SQLite local disponível:
+
+```bash
+docker build -f backend/Dockerfile -t fluxograma-live-api .
+docker run --rm -e PORT=8080 -e FLASK_ENV=development -p 8080:8080 fluxograma-live-api
+```
+
+Em outro terminal, confirme a disponibilidade da API:
+
+```bash
+curl -fsS http://127.0.0.1:8080/health
+```
+
+O resultado esperado é `{"status":"ok"}`. Em produção, forneça
+`DATABASE_URL`, `OPENAI_API_KEY` e `ALLOWED_ORIGINS` como secrets ou variáveis
+de ambiente do Cloud Run. Nunca inclua esses valores na imagem Docker.
+
 ### Variáveis de ambiente da API
 
 | Variável | Uso |
