@@ -7,6 +7,9 @@ from flow_live.storage import ExerciseStore
 from flow_live.postgres_storage import PostgresExerciseStore
 from scripts.migrate_sqlite_to_postgres import (
     MigrationError,
+    _expected_target_count,
+    _remapped_subject_keys,
+    _subject_id_map,
     _open_source,
     _validate_evaluator_references,
     migrate,
@@ -58,6 +61,37 @@ def test_preflight_rejects_orphaned_evaluator_reference(tmp_path):
     with _open_source(source) as connection:
         with pytest.raises(MigrationError, match=r"evaluator_reviews.*missing-exercise"):
             _validate_evaluator_references(connection)
+
+
+def test_subject_id_map_reuses_destination_subject_with_the_same_name():
+    source_subjects = [
+        {"id": "source-input", "name": "Entrada e saída"},
+        {"id": "source-loops", "name": "Laços"},
+    ]
+    destination_subjects = [{"id": "destination-input", "name": "Entrada e saída"}]
+
+    assert _subject_id_map(source_subjects, destination_subjects) == {
+        "source-input": "destination-input",
+        "source-loops": "source-loops",
+    }
+
+
+def test_expected_target_count_preserves_unrelated_destination_records():
+    assert _expected_target_count(
+        source_keys={"local-a", "local-b"},
+        destination_keys={"remote-a"},
+    ) == 3
+
+
+def test_remapped_subject_keys_use_the_reused_destination_id():
+    assert _remapped_subject_keys(
+        {("source-input",), ("source-loops",)},
+        {"source-input": "destination-input", "source-loops": "source-loops"},
+    ) == {("destination-input",), ("source-loops",)}
+    assert _expected_target_count(
+        source_keys={"local-a", "shared"},
+        destination_keys={"remote-a", "shared"},
+    ) == 3
 
 
 @requires_postgres

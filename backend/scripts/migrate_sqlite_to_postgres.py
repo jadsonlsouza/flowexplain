@@ -162,7 +162,40 @@ def _upsert_statement(table: str, columns: tuple[str, ...]) -> str:
     )
 
 
-def _copy_table(source: sqlite3.Connection, target, table: str) -> None:
+def _subject_id_map(source_subjects, destination_subjects) -> dict[str, str]:
+    """Reuse destination subjects by name without changing their stable IDs."""
+    destination_ids_by_name = {
+        subject["name"]: subject["id"] for subject in destination_subjects
+    }
+    return {
+        subject["id"]: destination_ids_by_name.get(subject["name"], subject["id"])
+        for subject in source_subjects
+    }
+
+
+def _expected_target_count(source_keys: set, destination_keys: set) -> int:
+    """Return the count after an upsert without discarding unrelated records."""
+    return len(source_keys | destination_keys)
+
+
+def _remapped_subject_keys(
+    source_keys: set[tuple], subject_ids: dict[str, str]
+) -> set[tuple]:
+    return {(subject_ids[subject_id],) for (subject_id,) in source_keys}
+
+
+def _primary_key_set(connection, table: str) -> set[tuple]:
+    keys = PRIMARY_KEYS[table]
+    rows = connection.execute(f"select {', '.join(keys)} from {table}").fetchall()
+    return {tuple(row[key] for key in keys) for row in rows}
+
+
+def _copy_table(
+    source: sqlite3.Connection,
+    target,
+    table: str,
+    subject_ids: dict[str, str] | None = None,
+) -> None:
     rows = source.execute(f"select * from {table}").fetchall()
     if not rows:
         return
@@ -171,10 +204,16 @@ def _copy_table(source: sqlite3.Connection, target, table: str) -> None:
     statement = _upsert_statement(table, columns)
     json_columns = JSON_COLUMNS.get(table, set())
     for row in rows:
-        values = tuple(
-            _jsonb_value(table, column, row) if column in json_columns else row[column]
+        if table == "subjects" and subject_ids and subject_ids[row["id"]] != row["id"]:
+            continue
+
+        values_by_column = {
+            column: _jsonb_value(table, column, row) if column in json_columns else row[column]
             for column in columns
-        )
+        }
+        if table == "exercises" and subject_ids:
+            values_by_column["subject_id"] = subject_ids[row["subject_id"]]
+        values = tuple(values_by_column[column] for column in columns)
         target.execute(statement, values)
 
 
@@ -196,17 +235,34 @@ def migrate(sqlite_path: Path, database_url: str) -> dict[str, tuple[int, int]]:
         target_store = PostgresExerciseStore(database_url)
         with target_store.connect() as target:
             with target.transaction():
+                source_subjects = source.execute("select id, name from subjects").fetchall()
+                destination_subjects = target.execute("select id, name from subjects").fetchall()
+                subject_ids = _subject_id_map(source_subjects, destination_subjects)
+                expected_target_counts = {
+                    table: _expected_target_count(
+                        (
+                            _remapped_subject_keys(_primary_key_set(source, table), subject_ids)
+                            if table == "subjects"
+                            else _primary_key_set(source, table)
+                        ),
+                        _primary_key_set(target, table),
+                    )
+                    for table in TABLES
+                }
                 for table in TABLES:
-                    _copy_table(source, target, table)
+                    _copy_table(source, target, table, subject_ids)
+                for table in TABLES:
+                    target_count = _count(target, table)
+                    if target_count != expected_target_counts[table]:
+                        raise MigrationError(
+                            f"{table}: expected PostgreSQL={expected_target_counts[table]}, got {target_count}"
+                        )
 
         with target_store.connect() as target:
             result = {
                 table: (source_counts[table], _count(target, table)) for table in TABLES
             }
 
-    for table, (source_count, target_count) in result.items():
-        if source_count != target_count:
-            raise MigrationError(f"{table}: SQLite={source_count}, PostgreSQL={target_count}")
     return result
 
 
