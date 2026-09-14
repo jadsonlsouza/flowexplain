@@ -119,6 +119,19 @@ create table if not exists evaluator_block_reviews (
 );
 """
 
+POSTGRES_TABLES = (
+    "subjects",
+    "exercises",
+    "flow_blocks",
+    "test_examples",
+    "rubric_candidates",
+    "evaluator_batches",
+    "evaluator_batch_exercises",
+    "evaluator_sessions",
+    "evaluator_reviews",
+    "evaluator_block_reviews",
+)
+
 
 class _PostgresConnection:
     """Adapter that keeps the established SQLite method contract reusable."""
@@ -158,6 +171,9 @@ class PostgresExerciseStore(ExerciseStore):
             for statement in POSTGRES_SCHEMA.split(";"):
                 if statement.strip():
                     connection.execute(statement)
+            for table in POSTGRES_TABLES:
+                connection.execute(f"alter table {table} enable row level security")
+                connection.execute(f"revoke all on table {table} from anon, authenticated")
 
     def create_draft(self, payload):
         now = utc_now()

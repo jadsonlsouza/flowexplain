@@ -27,6 +27,31 @@ def test_create_store_uses_postgres_when_database_url_is_set(monkeypatch):
     assert create_store("postgresql://example", "unused.sqlite") is created
 
 
+def test_postgres_schema_initialization_enables_rls_and_revokes_data_api_roles():
+    class RecordingConnection:
+        def __init__(self):
+            self.statements = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def execute(self, statement):
+            self.statements.append(statement.strip())
+
+    connection = RecordingConnection()
+    store = object.__new__(PostgresExerciseStore)
+    store.connect = lambda: connection
+
+    store.init_db()
+
+    for table in ("subjects", "exercises", "flow_blocks", "evaluator_block_reviews"):
+        assert f"alter table {table} enable row level security" in connection.statements
+        assert f"revoke all on table {table} from anon, authenticated" in connection.statements
+
+
 @pytest.fixture()
 def store():
     instance = PostgresExerciseStore(POSTGRES_URL)
