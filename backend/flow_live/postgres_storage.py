@@ -1,0 +1,336 @@
+"""PostgreSQL implementation of the existing exercise storage contract."""
+
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+try:  # Keeps SQLite-only development and test environments importable.
+    import psycopg
+    from psycopg.rows import dict_row
+    from psycopg.types.json import Jsonb
+except ImportError:  # pragma: no cover - exercised only before dependencies are installed
+    psycopg = None
+    dict_row = None
+    Jsonb = None
+
+from .storage import (
+    ExerciseStore,
+    clean_evaluator_name,
+    create_access_code,
+    decode_json,
+    get_exercise_from_connection,
+    serialize_exercise_snapshot,
+    utc_now,
+    validate_exercise_ids,
+)
+
+
+POSTGRES_SCHEMA = """
+create table if not exists subjects (
+    id text primary key,
+    name text not null unique,
+    created_at text not null
+);
+create table if not exists exercises (
+    id text primary key,
+    subject_id text not null references subjects(id),
+    status text not null check(status in ('draft', 'approved')),
+    title text not null,
+    prompt text not null,
+    reference_code text not null,
+    mermaid text not null,
+    generation_payload_json jsonb not null,
+    terminal_explanation_json jsonb,
+    created_at text not null,
+    updated_at text not null,
+    approved_at text
+);
+create table if not exists flow_blocks (
+    id text not null,
+    exercise_id text not null references exercises(id) on delete cascade,
+    mermaid_node_id text not null,
+    label text not null,
+    kind text not null,
+    sort_order integer not null,
+    rubric_json jsonb not null,
+    hint text not null,
+    explanation_json jsonb,
+    primary key (exercise_id, id)
+);
+create table if not exists test_examples (
+    id text primary key,
+    exercise_id text not null references exercises(id) on delete cascade,
+    label text not null,
+    stdin text not null,
+    expected_stdout text not null,
+    is_suggested integer not null default 1,
+    sort_order integer not null
+);
+create table if not exists rubric_candidates (
+    token text primary key,
+    exercise_id text not null references exercises(id) on delete cascade,
+    blocks_json jsonb not null,
+    attempt integer not null,
+    expires_at text not null
+);
+create table if not exists evaluator_batches (
+    id text primary key,
+    name text not null,
+    access_code text not null unique,
+    status text not null check(status in ('open', 'closed')),
+    created_at text not null
+);
+create table if not exists evaluator_batch_exercises (
+    batch_id text not null references evaluator_batches(id) on delete cascade,
+    exercise_id text not null,
+    sort_order integer not null,
+    snapshot_json jsonb not null,
+    primary key (batch_id, exercise_id),
+    unique (batch_id, sort_order)
+);
+create table if not exists evaluator_sessions (
+    id text primary key,
+    batch_id text not null references evaluator_batches(id) on delete cascade,
+    reviewer_name text not null,
+    reviewer_name_key text not null,
+    status text not null check(status in ('active', 'completed')),
+    created_at text not null,
+    updated_at text not null,
+    unique (batch_id, reviewer_name_key)
+);
+create table if not exists evaluator_reviews (
+    session_id text not null references evaluator_sessions(id) on delete cascade,
+    exercise_id text not null,
+    opinion text not null default '',
+    completed_at text,
+    created_at text not null,
+    updated_at text not null,
+    primary key (session_id, exercise_id)
+);
+create table if not exists evaluator_block_reviews (
+    session_id text not null references evaluator_sessions(id) on delete cascade,
+    exercise_id text not null,
+    block_id text not null,
+    is_correct integer not null check(is_correct in (0, 1)),
+    decision text not null default 'correct' check(decision in ('correct', 'partial', 'incorrect')),
+    observation text not null,
+    created_at text not null,
+    updated_at text not null,
+    primary key (session_id, exercise_id, block_id)
+);
+"""
+
+POSTGRES_TABLES = (
+    "subjects",
+    "exercises",
+    "flow_blocks",
+    "test_examples",
+    "rubric_candidates",
+    "evaluator_batches",
+    "evaluator_batch_exercises",
+    "evaluator_sessions",
+    "evaluator_reviews",
+    "evaluator_block_reviews",
+)
+
+
+class _PostgresConnection:
+    """Adapter that keeps the established SQLite method contract reusable."""
+
+    def __init__(self, connection):
+        self._connection = connection
+
+    def __enter__(self):
+        self._connection.__enter__()
+        return self
+
+    def __exit__(self, *args):
+        return self._connection.__exit__(*args)
+
+    def execute(self, query, params=None):
+        return self._connection.execute(query.replace("?", "%s"), params)
+
+    def transaction(self):
+        return self._connection.transaction()
+
+    def commit(self):
+        self._connection.commit()
+
+
+class PostgresExerciseStore(ExerciseStore):
+    def __init__(self, database_url):
+        if psycopg is None:
+            raise RuntimeError("psycopg is required for PostgreSQL storage.")
+        self.database_url = database_url
+        self.init_db()
+
+    def connect(self):
+        return _PostgresConnection(psycopg.connect(self.database_url, row_factory=dict_row))
+
+    def init_db(self):
+        with self.connect() as connection:
+            for statement in POSTGRES_SCHEMA.split(";"):
+                if statement.strip():
+                    connection.execute(statement)
+            for table in POSTGRES_TABLES:
+                connection.execute(f"alter table {table} enable row level security")
+                connection.execute(f"revoke all on table {table} from anon, authenticated")
+
+    def create_draft(self, payload):
+        now = utc_now()
+        exercise_id = uuid4().hex
+        with self.connect() as conn:
+            with conn.transaction():
+                subject_id = self._ensure_subject(conn, payload["subject"], now)
+                self._insert_exercise(conn, exercise_id, subject_id, "draft", payload, now, None)
+                self._replace_children(conn, exercise_id, payload)
+        return exercise_id
+
+    def update_draft(self, exercise_id, payload):
+        now = utc_now()
+        with self.connect() as conn:
+            with conn.transaction():
+                current = conn.execute(
+                    "select status from exercises where id = %s", (exercise_id,)
+                ).fetchone()
+                if current is None:
+                    raise KeyError("Exercise not found.")
+                if current["status"] != "draft":
+                    raise ValueError("Only draft exercises can be edited.")
+                subject_id = self._ensure_subject(conn, payload["subject"], now)
+                conn.execute(
+                    """
+                    update exercises
+                       set subject_id = %s, title = %s, prompt = %s, reference_code = %s,
+                           mermaid = %s, generation_payload_json = %s, terminal_explanation_json = %s,
+                           updated_at = %s
+                     where id = %s
+                    """,
+                    (
+                        subject_id,
+                        payload["title"],
+                        payload["prompt"],
+                        payload["referenceCode"],
+                        payload["mermaid"],
+                        Jsonb(payload),
+                        Jsonb(payload["terminalExplanation"]) if "terminalExplanation" in payload else None,
+                        now,
+                        exercise_id,
+                    ),
+                )
+                self._replace_children(conn, exercise_id, payload)
+        return self.get_exercise(exercise_id)
+
+    def replace_blocks(self, exercise_id, blocks):
+        with self.connect() as conn:
+            with conn.transaction():
+                current = conn.execute(
+                    "select generation_payload_json from exercises where id = %s", (exercise_id,)
+                ).fetchone()
+                if current is None:
+                    raise KeyError("Exercise not found.")
+                generation_payload = decode_json(current["generation_payload_json"])
+                generation_payload["blocks"] = blocks
+                self._replace_block_rows(conn, exercise_id, blocks)
+                conn.execute(
+                    "update exercises set generation_payload_json = %s where id = %s",
+                    (Jsonb(generation_payload), exercise_id),
+                )
+        return self.get_exercise(exercise_id)
+
+    def create_rubric_candidate(self, exercise_id, blocks, attempt):
+        token = uuid4().hex
+        expires_at = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+        with self.connect() as conn:
+            conn.execute("delete from rubric_candidates where expires_at <= %s", (utc_now(),))
+            conn.execute(
+                """
+                insert into rubric_candidates (token, exercise_id, blocks_json, attempt, expires_at)
+                values (%s, %s, %s, %s, %s)
+                """,
+                (token, exercise_id, Jsonb(blocks), attempt, expires_at),
+            )
+        return {"token": token, "exerciseId": exercise_id, "blocks": blocks, "attempt": attempt}
+
+    def create_evaluator_batch(self, name, exercise_ids):
+        cleaned_name = clean_evaluator_name(name, "Batch name")
+        validated_ids = validate_exercise_ids(exercise_ids)
+        now = utc_now()
+        batch_id = uuid4().hex
+        with self.connect() as conn:
+            with conn.transaction():
+                snapshots = []
+                for exercise_id in validated_ids:
+                    exercise = get_exercise_from_connection(conn, exercise_id)
+                    if exercise is None:
+                        raise KeyError("Exercise not found.")
+                    snapshots.append(serialize_exercise_snapshot(exercise))
+                access_code = create_access_code(conn)
+                conn.execute(
+                    """
+                    insert into evaluator_batches (id, name, access_code, status, created_at)
+                    values (%s, %s, %s, 'open', %s)
+                    """,
+                    (batch_id, cleaned_name, access_code, now),
+                )
+                for sort_order, snapshot in enumerate(snapshots):
+                    conn.execute(
+                        """
+                        insert into evaluator_batch_exercises (batch_id, exercise_id, sort_order, snapshot_json)
+                        values (%s, %s, %s, %s)
+                        """,
+                        (batch_id, snapshot["id"], sort_order, Jsonb(snapshot)),
+                    )
+        return {
+            "id": batch_id,
+            "name": cleaned_name,
+            "accessCode": access_code,
+            "status": "open",
+            "exerciseCount": len(snapshots),
+            "createdAt": now,
+        }
+
+    def _insert_exercise(self, conn, exercise_id, subject_id, status, payload, now, approved_at):
+        conn.execute(
+            """
+            insert into exercises (
+                id, subject_id, status, title, prompt, reference_code, mermaid,
+                generation_payload_json, terminal_explanation_json, created_at, updated_at, approved_at
+            ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                exercise_id,
+                subject_id,
+                status,
+                payload["title"],
+                payload["prompt"],
+                payload["referenceCode"],
+                payload["mermaid"],
+                Jsonb(payload),
+                Jsonb(payload["terminalExplanation"]) if "terminalExplanation" in payload else None,
+                now,
+                now,
+                approved_at,
+            ),
+        )
+
+    def _replace_block_rows(self, conn, exercise_id, blocks):
+        conn.execute("delete from flow_blocks where exercise_id = %s", (exercise_id,))
+        for index, block in enumerate(blocks):
+            conn.execute(
+                """
+                insert into flow_blocks (
+                    id, exercise_id, mermaid_node_id, label, kind, sort_order, rubric_json, hint, explanation_json
+                ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    block["id"],
+                    exercise_id,
+                    block["mermaidNodeId"],
+                    block["label"],
+                    block["kind"],
+                    index,
+                    Jsonb(block["rubric"]),
+                    block["hint"],
+                    Jsonb(block["explanation"]) if "explanation" in block else None,
+                ),
+            )

@@ -1,0 +1,138 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue';
+import { Trash2 } from 'lucide-vue-next';
+
+const props = defineProps({ api: { type: Object, required: true } });
+const exercises = ref([]);
+const batches = ref([]);
+const selectedIds = ref([]);
+const batchName = ref('');
+const createdBatch = ref(null);
+const error = ref('');
+const loading = ref(false);
+
+const selectedCount = computed(() => selectedIds.value.length);
+
+async function load() {
+  loading.value = true;
+  error.value = '';
+  try {
+    [exercises.value, batches.value] = await Promise.all([
+      props.api.listEvaluatorExercises(),
+      props.api.listEvaluatorBatches(),
+    ]);
+  } catch (err) {
+    error.value = err.message || 'Não foi possível carregar as avaliações.';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function createBatch() {
+  if (!batchName.value.trim() || !selectedIds.value.length) return;
+  loading.value = true;
+  error.value = '';
+  try {
+    createdBatch.value = await props.api.createEvaluatorBatch({
+      name: batchName.value.trim(),
+      exerciseIds: selectedIds.value,
+    });
+    batchName.value = '';
+    selectedIds.value = [];
+    batches.value = await props.api.listEvaluatorBatches();
+  } catch (err) {
+    error.value = err.message || 'Não foi possível criar o lote.';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function deleteBatch(batch) {
+  const confirmed = window.confirm(
+    `Excluir o lote "${batch.name}"? As avaliações e observações dos avaliadores deste lote serão apagadas. As questões do catálogo permanecerão disponíveis.`,
+  );
+  if (!confirmed) return;
+
+  loading.value = true;
+  error.value = '';
+  try {
+    await props.api.deleteEvaluatorBatch(batch.id);
+    batches.value = batches.value.filter((item) => item.id !== batch.id);
+    if (createdBatch.value?.id === batch.id) createdBatch.value = null;
+  } catch (err) {
+    error.value = err.message || 'Não foi possível excluir o lote.';
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(load);
+</script>
+
+<template>
+  <section class="stack">
+    <section class="panel stack">
+      <div class="section-heading">
+        <p class="eyebrow">Avaliadores</p>
+        <h2>Criar lote de avaliação</h2>
+        <p class="muted">Selecione os fluxogramas que o grupo deverá revisar.</p>
+      </div>
+      <label class="field">
+        <span>Nome do lote</span>
+        <input v-model="batchName" placeholder="Ex.: Avaliação piloto - turma A" />
+      </label>
+      <div class="selection-list">
+        <label v-for="exercise in exercises" :key="exercise.id" class="selection-row">
+          <input
+            v-model="selectedIds"
+            :data-testid="`evaluator-exercise-${exercise.id}`"
+            type="checkbox"
+            :value="exercise.id"
+            :disabled="!exercise.canonicalExplanationAvailable"
+          />
+          <span>
+            <strong>{{ exercise.title }}</strong>
+            <small>{{ exercise.subject?.name || exercise.subjectName || 'Sem assunto' }}</small>
+            <small v-if="!exercise.canonicalExplanationAvailable">Gere novamente para incluir as explicações.</small>
+          </span>
+        </label>
+        <p v-if="!loading && !exercises.length" class="muted">Nenhuma questão aprovada com fluxograma disponível.</p>
+      </div>
+      <p v-if="error" class="status status-error">{{ error }}</p>
+      <div class="button-row">
+        <button data-testid="create-evaluator-batch" class="button primary" type="button" :disabled="loading || !batchName.trim() || !selectedCount" @click="createBatch">
+          Criar código de acesso
+        </button>
+        <span class="muted">{{ selectedCount }} selecionada(s)</span>
+      </div>
+      <div v-if="createdBatch" class="access-code-box">
+        <span>Código para os avaliadores</span>
+        <strong data-testid="evaluator-access-code">{{ createdBatch.accessCode }}</strong>
+      </div>
+    </section>
+    <section class="panel stack">
+      <div class="section-heading">
+        <h2>Lotes criados</h2>
+        <a class="button secondary download-link" :href="props.api.evaluatorAllBatchesExportUrl()">Baixar todas as avaliações</a>
+      </div>
+      <div class="mini-card-grid">
+        <article v-for="batch in batches" :key="batch.id" class="mini-card">
+          <strong>{{ batch.name }}</strong>
+          <span>{{ batch.exerciseCount }} questão(ões)</span>
+          <code class="code-pill">{{ batch.accessCode }}</code>
+          <a class="button secondary download-link" :href="props.api.evaluatorBatchExportUrl(batch.id)">Baixar CSV</a>
+          <button
+            class="icon-button danger"
+            type="button"
+            :disabled="loading"
+            :aria-label="`Excluir lote ${batch.name}`"
+            :title="`Excluir lote ${batch.name}`"
+            @click="deleteBatch(batch)"
+          >
+            <Trash2 :size="17" aria-hidden="true" />
+          </button>
+        </article>
+      </div>
+    </section>
+  </section>
+</template>

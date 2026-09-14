@@ -1,0 +1,162 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { ApiClient } from '../api/client.js';
+
+describe('ApiClient', () => {
+  beforeEach(() => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ subjects: [{ id: 's1', name: 'Laços' }] }),
+    }));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('loads subjects from the backend', async () => {
+    const client = new ApiClient('http://localhost:4000');
+
+    const subjects = await client.listSubjects();
+
+    expect(subjects).toEqual([{ id: 's1', name: 'Laços' }]);
+    expect(fetch).toHaveBeenCalledWith('http://localhost:4000/api/subjects', expect.objectContaining({ headers: expect.any(Object) }));
+  });
+
+  it('uses the Cloud Run URL supplied at build time', () => {
+    const client = new ApiClient('https://fluxograma-api-abc-uc.a.run.app/');
+
+    expect(client.baseUrl).toBe('https://fluxograma-api-abc-uc.a.run.app');
+  });
+
+  it('does not contain a Supabase URL or service key configuration', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/api/client.js'), 'utf8');
+
+    expect(source).not.toContain('SUPABASE_SERVICE_ROLE');
+    expect(source).not.toContain('createClient(');
+  });
+
+  it('throws backend error messages', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: false,
+      json: async () => ({ error: 'Falha controlada' }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    await expect(client.listSubjects()).rejects.toThrow('Falha controlada');
+  });
+
+  it('requests an abstract student flow for the current code', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ flow: { nodes: [{ id: 'S1' }] } }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    const flow = await client.generateStudentFlow('e 1', { studentCode: 'print(1)' });
+
+    expect(flow).toEqual({ nodes: [{ id: 'S1' }] });
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:4000/api/exercises/e%201/student-flow',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ studentCode: 'print(1)' }) }),
+    );
+  });
+
+  it('regenerates rubrics for an exercise', async () => {
+    const exercise = { id: 'e 1', blocks: [] };
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ exercise }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    const updated = await client.regenerateRubrics('e 1');
+
+    expect(updated).toEqual(exercise);
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:4000/api/exercises/e%201/rubrics/regenerate',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('creates, revises, and commits rubric candidates', async () => {
+    const candidate = { token: 'token-1', blocks: [] };
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ candidate }) }));
+    const client = new ApiClient('http://localhost:4000');
+
+    await client.createRubricCandidate('e 1');
+    await client.reviseRubricCandidate('e 1', 'token-1', [{ id: 'loop', label: 'Loop', reason: 'missing' }]);
+
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      'http://localhost:4000/api/exercises/e%201/rubrics/candidate/token-1/revise',
+      expect.objectContaining({ body: JSON.stringify({ failures: [{ id: 'loop', label: 'Loop', reason: 'missing' }] }) }),
+    );
+  });
+
+  it('requests a contextual explanation for the selected block', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ explanation: 'Revise a leitura da entrada.' }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    const response = await client.requestBlockExplanation('e 1', 'read/input', {
+      studentCode: 'nota = input()',
+      blockState: 'partial',
+    });
+
+    expect(response).toEqual({ explanation: 'Revise a leitura da entrada.' });
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:4000/api/exercises/e%201/blocks/read%2Finput/explanation',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ studentCode: 'nota = input()', blockState: 'partial' }),
+      }),
+    );
+  });
+
+  it('uses evaluator administration endpoints', async () => {
+    const file = new File(['enunciado,codigo\nTeste,print(1)'], 'questoes.csv', { type: 'text/csv' });
+    global.fetch = vi.fn(async (url) => ({
+      ok: true,
+      json: async () => {
+        if (String(url).endsWith('/imports')) return { created: 1, rows: [] };
+        if (String(url).endsWith('/exercises')) return { exercises: [{ id: 'e1' }] };
+        return { batch: { id: 'b1', accessCode: 'FLOW-123' } };
+      },
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    await expect(client.importEvaluatorCsv(file)).resolves.toEqual({ created: 1, rows: [] });
+    await expect(client.listEvaluatorExercises()).resolves.toEqual([{ id: 'e1' }]);
+    await expect(client.createEvaluatorBatch({ name: 'Grupo A', exerciseIds: ['e1'] })).resolves.toEqual({ id: 'b1', accessCode: 'FLOW-123' });
+
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      'http://localhost:4000/api/evaluator/imports',
+      expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
+    );
+    expect(fetch).toHaveBeenNthCalledWith(
+      3,
+      'http://localhost:4000/api/evaluator/batches',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ name: 'Grupo A', exerciseIds: ['e1'] }) }),
+    );
+  });
+
+  it('deletes an evaluator batch', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ deletedBatchId: 'batch 1' }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    await expect(client.deleteEvaluatorBatch('batch 1')).resolves.toEqual({ deletedBatchId: 'batch 1' });
+
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:4000/api/evaluator/batches/batch%201',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+  });
+});
