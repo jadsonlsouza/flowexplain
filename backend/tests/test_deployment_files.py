@@ -14,3 +14,14 @@ def test_gunicorn_wsgi_target_is_importable():
     module = importlib.import_module("flow_live.wsgi")
 
     assert module.app is not None
+
+
+def test_workflow_uses_oidc_and_verifies_both_apps():
+    workflow = Path(".github/workflows/verify-and-deploy.yml").read_text()
+
+    assert "id-token: write" in workflow
+    assert "google-github-actions/auth@v3" in workflow
+    assert "PYTHONPATH=backend python -m pytest backend/tests -q" in workflow
+    assert "npm ci" in workflow
+    assert "GOOGLE_CREDENTIALS" not in workflow
+    assert "service_account_key" not in workflow
