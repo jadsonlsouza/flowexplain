@@ -86,18 +86,21 @@ Antes do primeiro deploy, realize estes passos manualmente e nesta ordem:
 
 1. Crie o projeto Supabase e obtenha a `DATABASE_URL` Postgres pooled.
 2. Crie o repositório Artifact Registry indicado por `ARTIFACT_REGISTRY_REPOSITORY`.
-3. Crie a service account de execução do Cloud Run com acesso `Secret Manager Secret Accessor`.
+3. Crie a service account de execução do Cloud Run. Ela precisa de `Secret Manager Secret Accessor` para ler os secrets `openai-api-key` e `database-url`.
 4. Armazene `openai-api-key` e `database-url` no Secret Manager.
 5. Configure o provedor OIDC de Workload Identity Federation do GitHub com a condição `assertion.repository == 'jads0n/flowexplain'`.
-6. Conceda à service account de deploy os papéis Cloud Run Developer, Artifact Registry Writer e Service Account User.
-7. Adicione as variáveis do repositório GitHub Actions: `GCP_PROJECT_ID`, `GCP_REGION`, `WIF_PROVIDER`, `CLOUD_RUN_SERVICE`, `CLOUD_RUN_SERVICE_ACCOUNT`, `ARTIFACT_REGISTRY_REPOSITORY` e `PRODUCTION_FRONTEND_ORIGIN`.
+6. Conceda à service account de deploy os papéis Cloud Run Developer, Artifact Registry Writer e Service Account User para atuar como a conta de execução.
+7. Adicione as variáveis do repositório GitHub Actions: `GCP_PROJECT_ID`, `GCP_REGION`, `WIF_PROVIDER`, `CLOUD_RUN_SERVICE`, `CLOUD_RUN_SERVICE_ACCOUNT`, `CLOUD_RUN_RUNTIME_SERVICE_ACCOUNT`, `ARTIFACT_REGISTRY_REPOSITORY` e `PRODUCTION_FRONTEND_ORIGIN`.
 8. Importe os dados SQLite usando o comando de migração abaixo.
 9. Faça push ou merge para `main`, verifique `/health` na URL retornada pelo Cloud Run e então configure a Vercel com essa URL.
 
 O workflow `.github/workflows/verify-and-deploy.yml` executa testes Python,
 testes de paridade PostgreSQL, testes/build do frontend e só publica a API em
 pushes para `main`. A autenticação com Google Cloud usa OIDC; nenhuma chave de
-service account é armazenada no GitHub.
+service account é armazenada no GitHub. `CLOUD_RUN_SERVICE_ACCOUNT` identifica
+a conta de deploy autenticada por OIDC; `CLOUD_RUN_RUNTIME_SERVICE_ACCOUNT`
+identifica a conta com a qual o container Flask é executado. Elas são contas
+distintas e a conta de runtime é a única que precisa ler os secrets da API.
 
 ## Testes
 
