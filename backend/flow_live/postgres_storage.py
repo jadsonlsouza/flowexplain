@@ -133,6 +133,21 @@ POSTGRES_TABLES = (
 )
 
 
+def _postgres_security_statement(table):
+    return f"""
+    do $$
+    begin
+        if exists (select 1 from pg_roles where rolname = 'anon') then
+            revoke all on table {table} from anon;
+        end if;
+        if exists (select 1 from pg_roles where rolname = 'authenticated') then
+            revoke all on table {table} from authenticated;
+        end if;
+    end
+    $$;
+    """
+
+
 class _PostgresConnection:
     """Adapter that keeps the established SQLite method contract reusable."""
 
@@ -173,7 +188,7 @@ class PostgresExerciseStore(ExerciseStore):
                     connection.execute(statement)
             for table in POSTGRES_TABLES:
                 connection.execute(f"alter table {table} enable row level security")
-                connection.execute(f"revoke all on table {table} from anon, authenticated")
+                connection.execute(_postgres_security_statement(table))
 
     def create_draft(self, payload):
         now = utc_now()

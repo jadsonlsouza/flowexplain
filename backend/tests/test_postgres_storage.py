@@ -49,7 +49,12 @@ def test_postgres_schema_initialization_enables_rls_and_revokes_data_api_roles()
 
     for table in ("subjects", "exercises", "flow_blocks", "evaluator_block_reviews"):
         assert f"alter table {table} enable row level security" in connection.statements
-        assert f"revoke all on table {table} from anon, authenticated" in connection.statements
+        assert any(
+            f"revoke all on table {table} from anon" in statement
+            and f"revoke all on table {table} from authenticated" in statement
+            and "from pg_roles" in statement
+            for statement in connection.statements
+        )
 
 
 @pytest.fixture()
