@@ -9,7 +9,7 @@ from flask import Flask, jsonify, request, send_file
 
 try:
     from .ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
-    from .cors import configure_cors, parse_allowed_origins
+    from .cors import configure_cors, is_valid_http_origin, parse_allowed_origins
     from .generation import GenerationStageError, generate_complete_exercise
     from .store_factory import create_store
     from .student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
@@ -22,7 +22,7 @@ try:
     )
 except ImportError:  # pragma: no cover - supports `python backend/flow_live/app.py`
     from flow_live.ai import BlockExplanationServiceError, MissingAIConfiguration, OpenAIAssistantService
-    from flow_live.cors import configure_cors, parse_allowed_origins
+    from flow_live.cors import configure_cors, is_valid_http_origin, parse_allowed_origins
     from flow_live.generation import GenerationStageError, generate_complete_exercise
     from flow_live.store_factory import create_store
     from flow_live.student_flow_validation import StudentFlowPayloadError, normalize_student_flow_payload
@@ -134,6 +134,10 @@ def create_app(test_config=None):
         raise RuntimeError("DATABASE_URL is required in production.")
     if production and (not origins or not configured_origins):
         raise RuntimeError("ALLOWED_ORIGINS is required in production.")
+    if production and any("*" in origin for origin in origins):
+        raise RuntimeError("ALLOWED_ORIGINS cannot contain a wildcard in production.")
+    if production and any(not is_valid_http_origin(origin) for origin in origins):
+        raise RuntimeError("ALLOWED_ORIGINS must contain valid HTTP(S) origins in production.")
 
     configure_cors(app, origins)
     store = create_store(app.config.get("DATABASE_URL"), app.config["DATABASE_PATH"])

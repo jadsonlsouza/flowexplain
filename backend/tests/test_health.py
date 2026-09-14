@@ -86,3 +86,29 @@ def test_production_requires_allowed_origins(monkeypatch):
                 "ALLOWED_ORIGINS": "",
             }
         )
+
+
+def test_production_rejects_wildcard_allowed_origins():
+    with pytest.raises(RuntimeError, match="wildcard"):
+        create_app(
+            {
+                "FLASK_ENV": "production",
+                "DATABASE_URL": "postgresql://example.invalid/flowexplain",
+                "ALLOWED_ORIGINS": "*",
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "allowed_origins",
+    ["flowexplain.vercel.app", "ftp://flowexplain.vercel.app", "https://flowexplain.vercel.app/path"],
+)
+def test_production_rejects_malformed_allowed_origins(allowed_origins):
+    with pytest.raises(RuntimeError, match=r"valid HTTP\(S\) origin"):
+        create_app(
+            {
+                "FLASK_ENV": "production",
+                "DATABASE_URL": "postgresql://example.invalid/flowexplain",
+                "ALLOWED_ORIGINS": allowed_origins,
+            }
+        )
