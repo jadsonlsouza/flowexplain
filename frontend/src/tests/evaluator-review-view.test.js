@@ -81,20 +81,23 @@ describe('EvaluatorReviewView', () => {
     expect(wrapper.text()).toContain('Observação opcional');
   });
 
-  it('saves the partial selection for the current block', async () => {
+  it('offers only correct and incorrect decisions for the current block', async () => {
     const { wrapper, api } = mountView();
 
     await wrapper.get('[data-testid="general-review-opinion"]').setValue('O fluxo apresenta a lógica completa.');
     await wrapper.get('[data-testid="general-review-next"]').trigger('click');
     await flushPromises();
-    await wrapper.get('[data-testid="decision-partial"]').setValue();
+    expect(wrapper.find('[data-testid="decision-partial"]').exists()).toBe(false);
+    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(2);
+
+    await wrapper.get('input[value="incorrect"]').setValue();
     await flushPromises();
 
     expect(api.saveEvaluatorBlockReview).toHaveBeenCalledWith(
       'session-1',
       'question-1',
       'sum',
-      { decision: 'partial', observation: '' },
+      { decision: 'incorrect', observation: '' },
     );
     expect(wrapper.get('.button.primary').attributes('disabled')).toBeUndefined();
   });
@@ -110,7 +113,7 @@ describe('EvaluatorReviewView', () => {
     expect(wrapper.get('[data-testid="block-code"]').text()).toContain('total += valor');
     expect(wrapper.get('[data-testid="mermaid-chart"]').attributes('active-node-id')).toBe('B');
 
-    await wrapper.get('[data-testid="decision-partial"]').setValue();
+    await wrapper.get('input[value="incorrect"]').setValue();
     await flushPromises();
     await wrapper.get('[data-testid="block-next"]').trigger('click');
 
@@ -126,7 +129,7 @@ describe('EvaluatorReviewView', () => {
     await flushPromises();
 
     for (let index = 0; index < 2; index += 1) {
-      await wrapper.get('[data-testid="decision-partial"]').setValue();
+      await wrapper.get('input[value="incorrect"]').setValue();
       await flushPromises();
       await wrapper.get('[data-testid="block-next"]').trigger('click');
     }

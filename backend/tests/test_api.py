@@ -2192,7 +2192,7 @@ def test_evaluator_autosaves_general_and_block_reviews(client):
     assert completed.get_json()["progress"]["session"]["status"] == "completed"
 
 
-def test_evaluator_uses_three_block_decisions_and_requires_general_opinion_to_complete(client):
+def test_evaluator_uses_two_block_decisions_and_requires_general_opinion_to_complete(client):
     exercise_id = create_approved_exercise(client)
     batch = client.post(
         "/api/evaluator/batches",
@@ -2207,6 +2207,10 @@ def test_evaluator_uses_three_block_decisions_and_requires_general_opinion_to_co
         f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}/blocks/read",
         json={"decision": "partial", "observation": ""},
     )
+    correct = client.put(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}/blocks/read",
+        json={"decision": "correct", "observation": ""},
+    )
     complete_without_opinion = client.post(
         f"/api/evaluator/sessions/{session['id']}/reviews/{exercise_id}/complete"
     )
@@ -2219,8 +2223,9 @@ def test_evaluator_uses_three_block_decisions_and_requires_general_opinion_to_co
         json={"decision": "uncertain", "observation": ""},
     )
 
-    assert partial.status_code == 200
-    assert partial.get_json()["review"]["decision"] == "partial"
+    assert partial.status_code == 400
+    assert "correct or incorrect" in partial.get_json()["error"]
+    assert correct.status_code == 200
     assert complete_without_opinion.status_code == 422
     assert "general opinion" in complete_without_opinion.get_json()["error"].lower()
     assert opinion.status_code == 200

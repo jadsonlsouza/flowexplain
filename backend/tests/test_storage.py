@@ -415,7 +415,7 @@ def test_block_reviews_are_idempotent_and_gate_question_completion(tmp_path, mon
     with pytest.raises(ValueError, match="every snapshot block"):
         store.complete_evaluator_question(session["id"], exercise_id)
 
-    store.save_evaluator_block_review(session["id"], exercise_id, "sum_even", "partial", "Ajustar o texto")
+    store.save_evaluator_block_review(session["id"], exercise_id, "sum_even", "incorrect", "Ajustar o texto")
     store.save_evaluator_block_review(session["id"], exercise_id, "__terminal__", "correct", "Fim coerente")
     completion = store.complete_evaluator_question(session["id"], exercise_id)
     progress = store.get_evaluator_session_progress(session["id"])
@@ -432,7 +432,7 @@ def test_block_reviews_are_idempotent_and_gate_question_completion(tmp_path, mon
         },
         {
             "blockId": "sum_even",
-            "decision": "partial",
+            "decision": "incorrect",
             "isCorrect": False,
             "observation": "Ajustar o texto",
             "updatedAt": "2026-09-07T12:08:00+00:00",
@@ -480,7 +480,7 @@ def test_export_evaluator_batch_includes_two_reviewers_and_unanswered_blocks(tmp
     ana = store.open_evaluator_session(batch["accessCode"], "Ana")
     bruno = store.open_evaluator_session(batch["accessCode"], "Bruno")
     store.save_evaluator_general_review(ana["id"], exercise_id, "Explicações claras")
-    store.save_evaluator_block_review(ana["id"], exercise_id, "read_number", "partial", "OK")
+    store.save_evaluator_block_review(ana["id"], exercise_id, "read_number", "incorrect", "OK")
 
     rows = store.export_evaluator_batch(batch["id"])
 
@@ -500,7 +500,7 @@ def test_export_evaluator_batch_includes_two_reviewers_and_unanswered_blocks(tmp
     assert answered["explanationPythonSnippet"] == "total = 0"
     assert answered["explanationSourceLines"] == "[1]"
     assert answered["explanationSteps"] == '["Inicializa o acumulador.", "Prepara a soma dos valores pares."]'
-    assert answered["decision"] == "partial"
+    assert answered["decision"] == "incorrect"
     assert answered["observation"] == "OK"
     assert answered["generalOpinion"] == "Explicações claras"
     assert answered["generalReviewUpdatedAt"]

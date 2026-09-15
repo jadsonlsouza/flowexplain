@@ -569,8 +569,8 @@ class ExerciseStore:
     def save_evaluator_block_review(self, session_id, exercise_id, block_id, decision, observation):
         if isinstance(decision, bool):
             decision = "correct" if decision else "incorrect"
-        if decision not in {"correct", "partial", "incorrect"}:
-            raise ValueError("Decision must be correct, partial, or incorrect.")
+        if decision not in {"correct", "incorrect"}:
+            raise ValueError("Decision must be correct or incorrect.")
         if not isinstance(observation, str):
             raise ValueError("Observation must be a string.")
         now = utc_now()
@@ -948,8 +948,10 @@ def evaluator_review_blocks(snapshot):
 
 def evaluator_decision(row):
     decision = row["decision"] if "decision" in row.keys() else None
-    if decision in {"correct", "partial", "incorrect"}:
+    if decision in {"correct", "incorrect"}:
         return decision
+    if decision == "partial":
+        return "incorrect"
     return "correct" if row["is_correct"] else "incorrect"
 
 

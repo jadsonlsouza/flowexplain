@@ -29,6 +29,7 @@ const canAdvanceBlock = computed(() => Boolean(decision.value) && !isSaving.valu
 function savedDecision(blockId) {
   const savedReview = saved.value[blockId];
   if (!savedReview) return '';
+  if (savedReview.decision === 'partial') return 'incorrect';
   if (savedReview.decision) return savedReview.decision;
   return savedReview.isCorrect ? 'correct' : 'incorrect';
 }
@@ -105,7 +106,7 @@ async function saveDecision() {
 
 async function next() {
   if (!decision.value) {
-    error.value = 'Selecione correto, parcial ou incorreto para continuar.';
+    error.value = 'Selecione correto ou incorreto para continuar.';
     return;
   }
   if (blockIndex.value < blocks.value.length - 1) {
@@ -206,10 +207,6 @@ function previous() {
             <label class="decision-option">
               <input v-model="decision" type="radio" value="correct" @change="saveDecision" />
               <span>Correto</span>
-            </label>
-            <label class="decision-option">
-              <input v-model="decision" data-testid="decision-partial" type="radio" value="partial" @change="saveDecision" />
-              <span>Parcial</span>
             </label>
             <label class="decision-option">
               <input v-model="decision" type="radio" value="incorrect" @change="saveDecision" />
