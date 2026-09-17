@@ -315,12 +315,140 @@ class ExerciseStore:
                 """
                 select s.id, s.name, count(e.id) as exercise_count
                   from subjects s
-                  join exercises e on e.subject_id = s.id and e.status = 'approved'
+                  join exercises e on e.subject_id = s.id
                  group by s.id, s.name
                  order by lower(s.name)
                 """
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def list_catalog_exercises(self, page, per_page, subject_id=None):
+        filters = ""
+        parameters = []
+        if subject_id:
+            filters = "where e.subject_id = ?"
+            parameters.append(subject_id)
+
+        with self.connect() as conn:
+            total = conn.execute(
+                f"select count(*) as total from exercises e {filters}", parameters
+            ).fetchone()["total"]
+            rows = conn.execute(
+                f"""
+                select e.id, e.title, e.status, e.updated_at, s.name as subject_name
+                  from exercises e
+                  join subjects s on s.id = e.subject_id
+                  {filters}
+                 order by e.updated_at desc, lower(e.title), e.id
+                 limit ? offset ?
+                """,
+                [*parameters, per_page, (page - 1) * per_page],
+            ).fetchall()
+
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        return {
+            "exercises": [
+                {
+                    "id": row["id"],
+                    "title": row["title"],
+                    "status": row["status"],
+                    "updatedAt": row["updated_at"],
+                    "subjectName": row["subject_name"],
+                }
+                for row in rows
+            ],
+            "page": page,
+            "perPage": per_page,
+            "total": total,
+            "totalPages": total_pages,
+        }
+
+    def delete_exercises(self, exercise_ids):
+        validated_ids = validate_exercise_ids(exercise_ids)
+        placeholders = ", ".join("?" for _ in validated_ids)
+
+        with self.connect() as conn:
+            existing_rows = conn.execute(
+                f"select id from exercises where id in ({placeholders})", validated_ids
+            ).fetchall()
+            existing_ids = {row["id"] for row in existing_rows}
+            deleted_exercise_ids = [
+                exercise_id for exercise_id in validated_ids if exercise_id in existing_ids
+            ]
+            if not deleted_exercise_ids:
+                return {
+                    "deletedExerciseIds": [],
+                    "deletedReviewCount": 0,
+                    "deletedBatchIds": [],
+                }
+
+            selected_placeholders = ", ".join("?" for _ in deleted_exercise_ids)
+            deleted_review_count = conn.execute(
+                f"""
+                select
+                    (select count(*) from evaluator_reviews where exercise_id in ({selected_placeholders}))
+                    +
+                    (select count(*) from evaluator_block_reviews where exercise_id in ({selected_placeholders}))
+                    as review_count
+                """,
+                [*deleted_exercise_ids, *deleted_exercise_ids],
+            ).fetchone()["review_count"]
+            affected_batch_rows = conn.execute(
+                f"""
+                select distinct batch_id
+                  from evaluator_batch_exercises
+                 where exercise_id in ({selected_placeholders})
+                """,
+                deleted_exercise_ids,
+            ).fetchall()
+            affected_batch_ids = [row["batch_id"] for row in affected_batch_rows]
+
+            conn.execute(
+                f"delete from evaluator_block_reviews where exercise_id in ({selected_placeholders})",
+                deleted_exercise_ids,
+            )
+            conn.execute(
+                f"delete from evaluator_reviews where exercise_id in ({selected_placeholders})",
+                deleted_exercise_ids,
+            )
+            conn.execute(
+                f"delete from evaluator_batch_exercises where exercise_id in ({selected_placeholders})",
+                deleted_exercise_ids,
+            )
+            # Only campaigns touched by this operation may be removed.
+            empty_batch_rows = []
+            if affected_batch_ids:
+                batch_placeholders = ", ".join("?" for _ in affected_batch_ids)
+                empty_batch_rows = conn.execute(
+                    f"""
+                    select b.id
+                      from evaluator_batches b
+                     where b.id in ({batch_placeholders})
+                       and not exists (
+                            select 1
+                              from evaluator_batch_exercises e
+                             where e.batch_id = b.id
+                       )
+                    """,
+                    affected_batch_ids,
+                ).fetchall()
+            deleted_batch_ids = [row["id"] for row in empty_batch_rows]
+            if deleted_batch_ids:
+                batch_placeholders = ", ".join("?" for _ in deleted_batch_ids)
+                conn.execute(
+                    f"delete from evaluator_batches where id in ({batch_placeholders})",
+                    deleted_batch_ids,
+                )
+            conn.execute(
+                f"delete from exercises where id in ({selected_placeholders})",
+                deleted_exercise_ids,
+            )
+
+        return {
+            "deletedExerciseIds": deleted_exercise_ids,
+            "deletedReviewCount": deleted_review_count,
+            "deletedBatchIds": deleted_batch_ids,
+        }
 
     def list_approved_exercises(self, subject_id):
         with self.connect() as conn:

@@ -1,64 +1,112 @@
 <script setup>
-import { onMounted, ref } from 'vue';
-import { Pencil } from 'lucide-vue-next';
+import { computed, onMounted, ref } from 'vue';
+import { Eye, Pencil, Trash2 } from 'lucide-vue-next';
 
 const props = defineProps({
-  api: {
-    type: Object,
-    required: true,
-  },
+  api: { type: Object, required: true },
 });
 
 const emit = defineEmits(['open-exercise', 'edit-exercise']);
-
 const subjects = ref([]);
 const exercises = ref([]);
-const selectedSubject = ref(null);
+const selectedSubjectId = ref('');
+const selectedExerciseIds = ref([]);
+const page = ref(1);
+const total = ref(0);
+const totalPages = ref(1);
+const loading = ref(false);
 const loadingSubjects = ref(false);
-const loadingExercises = ref(false);
+const deleting = ref(false);
 const error = ref('');
-let exerciseRequestToken = 0;
+let catalogRequestToken = 0;
+
+const allCurrentExercisesSelected = computed(
+  () => exercises.value.length > 0 && exercises.value.every(({ id }) => selectedExerciseIds.value.includes(id)),
+);
+
+function isSelected(exerciseId) {
+  return selectedExerciseIds.value.includes(exerciseId);
+}
+
+function toggleExercise(exerciseId, checked) {
+  if (checked && !isSelected(exerciseId)) selectedExerciseIds.value = [...selectedExerciseIds.value, exerciseId];
+  if (!checked) selectedExerciseIds.value = selectedExerciseIds.value.filter((id) => id !== exerciseId);
+}
+
+function toggleAllExercises(checked) {
+  selectedExerciseIds.value = checked ? exercises.value.map(({ id }) => id) : [];
+}
 
 async function loadSubjects() {
   loadingSubjects.value = true;
-  error.value = '';
-
   try {
     subjects.value = await props.api.listSubjects();
   } catch (err) {
-    error.value = err.message || 'Nao foi possivel carregar os assuntos.';
+    error.value = err.message || 'Não foi possível carregar os assuntos.';
   } finally {
     loadingSubjects.value = false;
   }
 }
 
-async function selectSubject(subject) {
-  const requestToken = exerciseRequestToken + 1;
-  exerciseRequestToken = requestToken;
-  selectedSubject.value = subject;
-  loadingExercises.value = true;
-  exercises.value = [];
+async function loadExercises(nextPage = page.value) {
+  const requestToken = catalogRequestToken + 1;
+  catalogRequestToken = requestToken;
+  loading.value = true;
   error.value = '';
-
   try {
-    const loadedExercises = await props.api.listExercises(subject.id);
-    if (requestToken !== exerciseRequestToken || selectedSubject.value?.id !== subject.id) {
-      return;
-    }
-    exercises.value = loadedExercises;
+    const result = await props.api.listCatalogExercises({
+      page: nextPage,
+      perPage: 20,
+      subjectId: selectedSubjectId.value || undefined,
+    });
+    if (requestToken !== catalogRequestToken) return;
+    exercises.value = result.exercises || [];
+    page.value = result.page || nextPage;
+    total.value = result.total || 0;
+    totalPages.value = result.totalPages || 1;
+    selectedExerciseIds.value = [];
   } catch (err) {
-    if (requestToken !== exerciseRequestToken || selectedSubject.value?.id !== subject.id) {
-      return;
-    }
-    error.value = err.message || 'Nao foi possivel carregar os exercicios.';
+    if (requestToken !== catalogRequestToken) return;
+    error.value = err.message || 'Não foi possível carregar as questões.';
   } finally {
-    if (requestToken === exerciseRequestToken && selectedSubject.value?.id === subject.id) {
-      loadingExercises.value = false;
-    }
+    if (requestToken === catalogRequestToken) loading.value = false;
   }
 }
 
-onMounted(loadSubjects);
+function applySubjectFilter() {
+  loadExercises(1);
+}
+
+async function deleteSelectedExercises() {
+  if (!selectedExerciseIds.value.length || deleting.value) return;
+  const count = selectedExerciseIds.value.length;
+  const questionWord = count === 1 ? 'questão selecionada' : 'questões selecionadas';
+  const confirmed = window.confirm(
+    `Excluir ${count} ${questionWord}? Esta ação também removerá as avaliações e campanhas que ficarem sem questões. Não é possível desfazer.`,
+  );
+  if (!confirmed) return;
+
+  deleting.value = true;
+  error.value = '';
+  try {
+    const result = await props.api.deleteExercises(selectedExerciseIds.value);
+    const allRowsRemoved = result.deletedExerciseIds?.length === exercises.value.length;
+    await loadExercises(allRowsRemoved && page.value > 1 ? page.value - 1 : page.value);
+  } catch (err) {
+    error.value = err.message || 'Não foi possível excluir as questões selecionadas.';
+  } finally {
+    deleting.value = false;
+  }
+}
+
+function statusLabel(status) {
+  return status === 'approved' ? 'Aprovada' : 'Rascunho';
+}
+
+onMounted(() => {
+  loadSubjects();
+  loadExercises();
+});
 </script>
 
 <template>
@@ -66,56 +114,76 @@ onMounted(loadSubjects);
     <div class="section-heading split-heading">
       <div>
         <p class="eyebrow">Catálogo</p>
-        <h2>Assuntos</h2>
+        <h2>Questões cadastradas</h2>
       </div>
-      <button class="button secondary" type="button" :disabled="loadingSubjects" @click="loadSubjects">
-        {{ loadingSubjects ? 'Atualizando...' : 'Atualizar' }}
+      <button class="button secondary" type="button" :disabled="loading || loadingSubjects" @click="loadExercises(1)">
+        {{ loading || loadingSubjects ? 'Atualizando...' : 'Atualizar' }}
       </button>
     </div>
 
     <p v-if="error" class="status status-error">{{ error }}</p>
 
-    <div class="catalog-grid">
-      <button
-        v-for="subject in subjects"
-        :key="subject.id"
-        class="catalog-card"
-        :class="{ active: selectedSubject?.id === subject.id }"
-        type="button"
-        @click="selectSubject(subject)"
-      >
-        <strong>{{ subject.name }}</strong>
-        <span>{{ subject.exercise_count || 0 }} exercícios</span>
+    <div class="catalog-toolbar">
+      <label class="catalog-filter-label" for="catalog-subject-filter">
+        Assunto
+        <select id="catalog-subject-filter" v-model="selectedSubjectId" data-testid="catalog-subject-filter" :disabled="loadingSubjects" @change="applySubjectFilter">
+          <option value="">Todos os assuntos</option>
+          <option v-for="subject in subjects" :key="subject.id" :value="subject.id">
+            {{ subject.name }} ({{ subject.exercise_count || 0 }})
+          </option>
+        </select>
+      </label>
+      <p class="muted">{{ total }} {{ total === 1 ? 'questão' : 'questões' }}</p>
+      <button class="button danger" type="button" data-testid="delete-selected-exercises" :disabled="!selectedExerciseIds.length || deleting" @click="deleteSelectedExercises">
+        <Trash2 :size="17" aria-hidden="true" />
+        {{ deleting ? 'Excluindo...' : `Excluir selecionadas (${selectedExerciseIds.length})` }}
       </button>
-      <p v-if="!loadingSubjects && !subjects.length" class="muted">Nenhum assunto encontrado.</p>
     </div>
 
-    <div v-if="selectedSubject" class="stack">
-      <h3 class="subheading">{{ selectedSubject.name }}</h3>
-      <div class="catalog-grid">
-        <article
-          v-for="exercise in exercises"
-          :key="exercise.id"
-          class="exercise-card"
-        >
-          <button class="exercise-card-open" type="button" @click="emit('open-exercise', exercise.id)">
-            <strong>{{ exercise.title || exercise.name || 'Exercício sem título' }}</strong>
-            <span>{{ exercise.status || 'Publicado' }}</span>
-          </button>
-          <button
-            class="icon-button"
-            type="button"
-            :aria-label="`Editar ${exercise.title || exercise.name || 'exercício'}`"
-            title="Editar questão"
-            :data-testid="`edit-exercise-${exercise.id}`"
-            @click="emit('edit-exercise', exercise.id)"
-          >
-            <Pencil :size="17" aria-hidden="true" />
-          </button>
-        </article>
-        <p v-if="loadingExercises" class="muted">Carregando exercícios...</p>
-        <p v-else-if="!exercises.length" class="muted">Nenhum exercício neste assunto.</p>
-      </div>
+    <div class="catalog-table-wrap">
+      <table class="catalog-table">
+        <thead>
+          <tr>
+            <th class="catalog-selection">
+              <input :checked="allCurrentExercisesSelected" type="checkbox" aria-label="Selecionar todas as questões desta página" data-testid="select-all-exercises" :disabled="!exercises.length" @change="toggleAllExercises($event.target.checked)">
+            </th>
+            <th>Questão</th>
+            <th>Assunto</th>
+            <th>Status</th>
+            <th class="catalog-actions-heading">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="exercise in exercises" :key="exercise.id">
+            <td class="catalog-selection">
+              <input :checked="isSelected(exercise.id)" type="checkbox" :aria-label="`Selecionar ${exercise.title}`" @change="toggleExercise(exercise.id, $event.target.checked)">
+            </td>
+            <td>
+              <button class="catalog-title-button" type="button" :data-testid="`open-exercise-${exercise.id}`" @click="emit('open-exercise', exercise.id)">
+                {{ exercise.title || 'Exercício sem título' }}
+              </button>
+            </td>
+            <td>{{ exercise.subjectName }}</td>
+            <td><span class="catalog-status" :class="exercise.status">{{ statusLabel(exercise.status) }}</span></td>
+            <td class="catalog-actions">
+              <button class="icon-button" type="button" :aria-label="`Abrir ${exercise.title}`" title="Abrir questão" @click="emit('open-exercise', exercise.id)">
+                <Eye :size="17" aria-hidden="true" />
+              </button>
+              <button class="icon-button" type="button" :aria-label="`Editar ${exercise.title || 'exercício'}`" title="Editar questão" :data-testid="`edit-exercise-${exercise.id}`" @click="emit('edit-exercise', exercise.id)">
+                <Pencil :size="17" aria-hidden="true" />
+              </button>
+            </td>
+          </tr>
+          <tr v-if="loading"><td colspan="5" class="catalog-empty">Carregando questões...</td></tr>
+          <tr v-else-if="!exercises.length"><td colspan="5" class="catalog-empty">Nenhuma questão encontrada.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="catalog-pagination" aria-label="Paginação do catálogo">
+      <button class="button secondary" type="button" :disabled="loading || page <= 1" @click="loadExercises(page - 1)">Anterior</button>
+      <span>Página {{ page }} de {{ totalPages }}</span>
+      <button class="button secondary" type="button" :disabled="loading || page >= totalPages" @click="loadExercises(page + 1)">Próxima</button>
     </div>
   </section>
 </template>

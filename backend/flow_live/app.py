@@ -43,6 +43,18 @@ def clean(value):
     return str(value or "").strip()
 
 
+def positive_query_parameter(value, name, default, maximum=None):
+    if value is None or not str(value).strip():
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a positive integer.") from exc
+    if parsed < 1 or (maximum is not None and parsed > maximum):
+        raise ValueError(f"{name} must be between 1 and {maximum or 'infinity'}.")
+    return parsed
+
+
 MAX_BLOCK_EXPLANATION_CODE_LENGTH = 12000
 BLOCK_EXPLANATION_STATES = {"pending", "partial", "completed"}
 
@@ -450,6 +462,32 @@ def create_app(test_config=None):
     @app.get("/api/subjects/<subject_id>/exercises")
     def list_subject_exercises(subject_id):
         return jsonify({"exercises": store.list_approved_exercises(subject_id)})
+
+    @app.get("/api/catalog/exercises")
+    def list_catalog_exercises():
+        try:
+            page = positive_query_parameter(request.args.get("page"), "page", default=1)
+            per_page = positive_query_parameter(
+                request.args.get("perPage"), "perPage", default=20, maximum=100
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(
+            store.list_catalog_exercises(
+                page,
+                per_page,
+                clean(request.args.get("subjectId")) or None,
+            )
+        )
+
+    @app.delete("/api/exercises")
+    def delete_exercises():
+        payload = request.get_json(silent=True) or {}
+        try:
+            result = store.delete_exercises(payload.get("exerciseIds"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(result)
 
     @app.get("/api/exercises/<exercise_id>")
     def get_exercise(exercise_id):

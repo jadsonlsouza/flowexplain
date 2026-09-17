@@ -732,6 +732,112 @@ def create_approved_exercise(client):
     return created["id"]
 
 
+def create_catalog_exercise(client, title, subject):
+    created = client.post(
+        "/api/exercises/drafts",
+        json={
+            "subject": subject,
+            "prompt": f"Resolva {title}.",
+            "referenceCode": "n = int(input())\nprint(n)",
+            "examples": [],
+        },
+    ).get_json()["exercise"]
+    payload = created["generationPayload"]
+    payload["title"] = title
+    payload["subject"] = subject
+    updated = client.put(f"/api/exercises/{created['id']}", json=payload)
+    assert updated.status_code == 200
+    client.post(f"/api/exercises/{created['id']}/approve")
+    return client.get(f"/api/exercises/{created['id']}").get_json()["exercise"]
+
+
+def test_catalog_lists_all_exercises_in_pages_and_filters_by_subject(client):
+    entry = create_catalog_exercise(client, "Leitura", "Entrada")
+    for index in range(20):
+        create_catalog_exercise(client, f"Questão {index:02d}", "Repetição")
+
+    first_page = client.get("/api/catalog/exercises?page=1&perPage=20")
+    second_page = client.get("/api/catalog/exercises?page=2&perPage=20")
+    filtered = client.get(
+        f"/api/catalog/exercises?subjectId={entry['subject']['id']}"
+    )
+
+    assert first_page.status_code == 200
+    assert first_page.get_json()["total"] == 21
+    assert first_page.get_json()["totalPages"] == 2
+    assert len(first_page.get_json()["exercises"]) == 20
+    assert len(second_page.get_json()["exercises"]) == 1
+    assert [item["id"] for item in filtered.get_json()["exercises"]] == [entry["id"]]
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["page=0", "page=abc", "perPage=0", "perPage=101", "perPage=abc"],
+)
+def test_catalog_rejects_invalid_pagination_values(client, query):
+    response = client.get(f"/api/catalog/exercises?{query}")
+
+    assert response.status_code == 400
+
+
+def test_catalog_deletes_selected_exercises_reviews_and_empty_batches(client):
+    first = create_catalog_exercise(client, "Excluir", "Entrada")
+    second = create_catalog_exercise(client, "Manter", "Repetição")
+    batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Lote da questão excluída", "exerciseIds": [first["id"]]},
+    ).get_json()["batch"]
+    session = client.post(
+        "/api/evaluator/access",
+        json={"accessCode": batch["accessCode"], "reviewerName": "Ana"},
+    ).get_json()["session"]
+    client.put(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{first['id']}",
+        json={"opinion": "Fluxograma coerente."},
+    )
+    client.put(
+        f"/api/evaluator/sessions/{session['id']}/reviews/{first['id']}/blocks/read",
+        json={"decision": "correct", "observation": ""},
+    )
+
+    deleted = client.delete("/api/exercises", json={"exerciseIds": [first["id"]]})
+
+    assert deleted.status_code == 200
+    assert deleted.get_json()["deletedExerciseIds"] == [first["id"]]
+    assert deleted.get_json()["deletedReviewCount"] == 2
+    assert deleted.get_json()["deletedBatchIds"] == [batch["id"]]
+    assert client.get(f"/api/exercises/{first['id']}").status_code == 404
+    assert client.get(f"/api/exercises/{second['id']}").status_code == 200
+    assert client.get("/api/evaluator/batches").get_json()["batches"] == []
+
+
+def test_catalog_ignores_unknown_exercises_when_deleting(client):
+    exercise = create_catalog_exercise(client, "Existe", "Entrada")
+
+    deleted = client.delete("/api/exercises", json={"exerciseIds": ["ausente", exercise["id"]]})
+
+    assert deleted.status_code == 200
+    assert deleted.get_json()["deletedExerciseIds"] == [exercise["id"]]
+    assert client.get(f"/api/exercises/{exercise['id']}").status_code == 404
+
+
+def test_catalog_keeps_campaigns_that_still_have_other_exercises(client):
+    first = create_catalog_exercise(client, "Excluir", "Entrada")
+    second = create_catalog_exercise(client, "Manter", "Repetição")
+    batch = client.post(
+        "/api/evaluator/batches",
+        json={"name": "Lote misto", "exerciseIds": [first["id"], second["id"]]},
+    ).get_json()["batch"]
+
+    deleted = client.delete("/api/exercises", json={"exerciseIds": [first["id"]]})
+
+    assert deleted.status_code == 200
+    assert deleted.get_json()["deletedBatchIds"] == []
+    assert client.get("/api/evaluator/batches").get_json()["batches"] == [
+        {**batch, "exerciseCount": 1}
+    ]
+
+
 def legacy_sales_payload():
     blocks = [
         ("read", "B", "Ler valor", "input"),

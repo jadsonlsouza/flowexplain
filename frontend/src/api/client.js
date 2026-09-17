@@ -14,6 +14,19 @@ export class ApiClient {
     return data.exercises || [];
   }
 
+  async listCatalogExercises({ page = 1, perPage = 20, subjectId } = {}) {
+    const parameters = new URLSearchParams({ page: String(page), perPage: String(perPage) });
+    if (subjectId) parameters.set('subjectId', subjectId);
+    return this.request(`/api/catalog/exercises?${parameters.toString()}`);
+  }
+
+  async deleteExercises(exerciseIds) {
+    return this.request('/api/exercises', {
+      method: 'DELETE',
+      body: JSON.stringify({ exerciseIds }),
+    });
+  }
+
   async getExercise(exerciseId) {
     const data = await this.request(`/api/exercises/${encodeURIComponent(exerciseId)}`);
     return data.exercise;

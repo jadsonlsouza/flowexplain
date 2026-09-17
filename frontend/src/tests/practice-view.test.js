@@ -90,9 +90,14 @@ describe('App teacher workflow', () => {
       listSubjects: vi.fn(async () => [
         { id: 'loops', name: 'Laços', exercise_count: 1 },
       ]),
-      listExercises: vi.fn(async () => [
-        { id: 'ex-1', title: 'Soma pares', status: 'Publicado' },
-      ]),
+      listCatalogExercises: vi.fn(async () => ({
+        exercises: [{ id: 'ex-1', title: 'Soma pares', subjectName: 'Laços', status: 'approved' }],
+        page: 1,
+        perPage: 20,
+        total: 1,
+        totalPages: 1,
+      })),
+      deleteExercises: vi.fn(async () => ({ deletedExerciseIds: ['ex-1'] })),
       getExercise: vi.fn(async () => ({
         id: 'ex-1',
         status: 'approved',
@@ -153,16 +158,10 @@ describe('App teacher workflow', () => {
     });
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Assuntos');
-    expect(wrapper.text()).toContain('Laços');
-
-    await wrapper.get('button.catalog-card').trigger('click');
-    await flushPromises();
-
-    expect(mockApi.listExercises).toHaveBeenCalledWith('loops');
+    expect(wrapper.text()).toContain('Questões cadastradas');
     expect(wrapper.text()).toContain('Soma pares');
 
-    await wrapper.get('button.exercise-card-open').trigger('click');
+    await wrapper.get('[data-testid="open-exercise-ex-1"]').trigger('click');
 
     expect(wrapper.text()).toContain('Prática aberta: ex-1');
   });
@@ -171,8 +170,6 @@ describe('App teacher workflow', () => {
     const wrapper = mount(App);
     await flushPromises();
 
-    await wrapper.get('button.catalog-card').trigger('click');
-    await flushPromises();
     await wrapper.get('[data-testid="edit-exercise-ex-1"]').trigger('click');
     await flushPromises();
 
@@ -229,9 +226,7 @@ describe('App teacher workflow', () => {
 
     expect(wrapper.find('[data-testid="app-answer-mode-select"]').exists()).toBe(false);
 
-    await wrapper.get('button.catalog-card').trigger('click');
-    await flushPromises();
-    await wrapper.get('button.exercise-card-open').trigger('click');
+    await wrapper.get('[data-testid="open-exercise-ex-1"]').trigger('click');
     await wrapper.get('[data-testid="emit-answer-modes"]').trigger('click');
 
     expect(wrapper.find('[data-testid="app-answer-mode-select"]').exists()).toBe(true);
@@ -288,41 +283,73 @@ describe('App teacher workflow', () => {
     await flushPromises();
 
     expect(mockApi.approveExercise).toHaveBeenCalledWith('draft-1');
-    expect(wrapper.text()).toContain('Assuntos');
+    expect(wrapper.text()).toContain('Questões cadastradas');
   });
 });
 
 describe('CatalogView', () => {
-  it('ignores stale exercise responses when subjects are switched quickly', async () => {
-    const slowExercises = createDeferred();
-    const fastExercises = createDeferred();
+  it('keeps the latest catalog response when filters change quickly', async () => {
+    const slowCatalog = createDeferred();
+    const fastCatalog = createDeferred();
     const api = {
       listSubjects: vi.fn(async () => [
         { id: 'slow', name: 'Laços', exercise_count: 1 },
         { id: 'fast', name: 'Condicionais', exercise_count: 1 },
       ]),
-      listExercises: vi
+      listCatalogExercises: vi
         .fn()
-        .mockReturnValueOnce(slowExercises.promise)
-        .mockReturnValueOnce(fastExercises.promise),
+        .mockReturnValueOnce(slowCatalog.promise)
+        .mockReturnValueOnce(fastCatalog.promise),
+      deleteExercises: vi.fn(),
     };
     const wrapper = mount(CatalogView, { props: { api } });
-    await flushPromises();
+    await wrapper.get('[data-testid="catalog-subject-filter"]').setValue('fast');
 
-    const subjectButtons = wrapper.findAll('button.catalog-card');
-    await subjectButtons[0].trigger('click');
-    await subjectButtons[1].trigger('click');
-
-    fastExercises.resolve([{ id: 'fast-ex', title: 'If simples' }]);
+    fastCatalog.resolve({
+      exercises: [{ id: 'fast-ex', title: 'If simples', subjectName: 'Condicionais', status: 'approved' }],
+      page: 1, perPage: 20, total: 1, totalPages: 1,
+    });
     await flushPromises();
 
     expect(wrapper.text()).toContain('If simples');
 
-    slowExercises.resolve([{ id: 'slow-ex', title: 'For atrasado' }]);
+    slowCatalog.resolve({
+      exercises: [{ id: 'slow-ex', title: 'For atrasado', subjectName: 'Laços', status: 'approved' }],
+      page: 1, perPage: 20, total: 1, totalPages: 1,
+    });
     await flushPromises();
 
     expect(wrapper.text()).toContain('If simples');
     expect(wrapper.text()).not.toContain('For atrasado');
+  });
+
+  it('confirms and deletes every selected exercise', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const api = {
+      listSubjects: vi.fn(async () => []),
+      listCatalogExercises: vi.fn()
+        .mockResolvedValueOnce({
+          exercises: [
+            { id: 'one', title: 'Uma', subjectName: 'Entrada', status: 'approved' },
+            { id: 'two', title: 'Duas', subjectName: 'Laços', status: 'draft' },
+          ],
+          page: 1, perPage: 20, total: 2, totalPages: 1,
+        })
+        .mockResolvedValueOnce({
+          exercises: [], page: 1, perPage: 20, total: 0, totalPages: 1,
+        }),
+      deleteExercises: vi.fn(async () => ({ deletedExerciseIds: ['one', 'two'] })),
+    };
+    const wrapper = mount(CatalogView, { props: { api } });
+    await flushPromises();
+
+    await wrapper.get('[data-testid="select-all-exercises"]').setValue(true);
+    await wrapper.get('[data-testid="delete-selected-exercises"]').trigger('click');
+    await flushPromises();
+
+    expect(confirmSpy).toHaveBeenCalledOnce();
+    expect(api.deleteExercises).toHaveBeenCalledWith(['one', 'two']);
+    expect(wrapper.text()).toContain('Nenhuma questão encontrada.');
   });
 });
 

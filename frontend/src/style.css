@@ -245,6 +245,153 @@ pre,
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
 }
 
+.catalog-toolbar,
+.catalog-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.catalog-toolbar .muted {
+  margin: 0 auto 0 0;
+}
+
+.catalog-filter-label {
+  display: grid;
+  gap: 5px;
+  color: #475569;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.catalog-filter-label select {
+  min-width: 220px;
+  min-height: 40px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #172033;
+  font: inherit;
+  padding: 0 10px;
+}
+
+.button.danger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #dc2626;
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.button.danger:hover:not(:disabled) {
+  border-color: #b91c1c;
+  background: #b91c1c;
+}
+
+.catalog-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #dbe4ee;
+  border-radius: 8px;
+}
+
+.catalog-table {
+  width: 100%;
+  min-width: 690px;
+  border-collapse: collapse;
+  background: #ffffff;
+}
+
+.catalog-table th,
+.catalog-table td {
+  border-bottom: 1px solid #e2e8f0;
+  padding: 12px 14px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.catalog-table th {
+  color: #475569;
+  font-size: 0.8rem;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.catalog-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.catalog-table tbody tr:hover {
+  background: #f8fafc;
+}
+
+.catalog-selection,
+.catalog-actions-heading,
+.catalog-actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.catalog-selection input {
+  width: 17px;
+  height: 17px;
+  accent-color: #2563eb;
+}
+
+.catalog-title-button {
+  border: 0;
+  background: transparent;
+  color: #1d4ed8;
+  font: inherit;
+  font-weight: 700;
+  padding: 0;
+  text-align: left;
+}
+
+.catalog-title-button:hover {
+  color: #1e40af;
+  text-decoration: underline;
+}
+
+.catalog-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.catalog-status {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.catalog-status.approved {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.catalog-status.draft {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.catalog-empty {
+  color: #64748b;
+  text-align: center !important;
+}
+
+.catalog-pagination {
+  justify-content: center;
+}
+
+.catalog-pagination span {
+  color: #475569;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
 .catalog-card,
 .exercise-card,
 .mini-card {

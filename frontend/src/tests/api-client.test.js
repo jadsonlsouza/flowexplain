@@ -24,6 +24,33 @@ describe('ApiClient', () => {
     expect(fetch).toHaveBeenCalledWith('http://localhost:4000/api/subjects', expect.objectContaining({ headers: expect.any(Object) }));
   });
 
+  it('loads paginated catalog entries and deletes selected exercises', async () => {
+    global.fetch = vi.fn(async (url) => ({
+      ok: true,
+      json: async () => (String(url).includes('/catalog/')
+        ? { exercises: [{ id: 'e1' }], page: 2, total: 21, totalPages: 2 }
+        : { deletedExerciseIds: ['e1'] }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    await expect(client.listCatalogExercises({ page: 2, subjectId: 'subject 1' })).resolves.toMatchObject({
+      page: 2,
+      total: 21,
+    });
+    await expect(client.deleteExercises(['e1'])).resolves.toEqual({ deletedExerciseIds: ['e1'] });
+
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      'http://localhost:4000/api/catalog/exercises?page=2&perPage=20&subjectId=subject+1',
+      expect.any(Object),
+    );
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      'http://localhost:4000/api/exercises',
+      expect.objectContaining({ method: 'DELETE', body: JSON.stringify({ exerciseIds: ['e1'] }) }),
+    );
+  });
+
   it('uses the Cloud Run URL supplied at build time', () => {
     const client = new ApiClient('https://fluxograma-api-abc-uc.a.run.app/');
 
