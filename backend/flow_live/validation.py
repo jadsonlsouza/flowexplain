@@ -9,7 +9,6 @@ class GeneratedPayloadError(ValueError):
 
 
 NODE_PATTERN = re.compile(r"(?:^|(?<=[\s>-]))([A-Za-z][\w-]*)\s*(?:\(\[|\[/|\[|\{|\()", re.MULTILINE)
-NODE_SHAPE_TEMPLATE = r"(?<![\w-])({node_id})\s*(\(\[.*?\]\)|\[/.*?/\]|\[.*?\]|\{{.*?\}}|\(.*?\))"
 NODE_DECLARATION_PATTERN = re.compile(
     r"(?:^|(?<=[\s>-]))([A-Za-z][\w-]*)\s*(\(\[.*?\]\)|\[/.*?/\]|\[.*?\]|\{.*?\}|\(.*?\))",
     re.MULTILINE,
@@ -195,6 +194,7 @@ def normalize_generated_mermaid(data):
     mermaid = normalize_mermaid_document(data["mermaid"])
     if not re.match(r"^flowchart(?:\s+(?:TB|TD|BT|RL|LR)\b|$)", mermaid, re.IGNORECASE):
         raise GeneratedPayloadError("mermaid must start with flowchart.")
+    mermaid = normalize_mermaid_node_shapes(mermaid, [])
     validate_mermaid_nodes(mermaid)
     return mermaid
 
@@ -465,23 +465,9 @@ def normalize_generated_explanations(data, blocks, reference_code):
             f"missing explanations for block ids: {', '.join(missing_block_ids)}"
         )
 
-    raw_terminal = data.get("terminalExplanation")
-    if not isinstance(raw_terminal, dict):
-        raise GeneratedPayloadError("terminalExplanation must be an object.")
-    if set(raw_terminal) - {"summary", "steps"}:
-        raise GeneratedPayloadError("terminalExplanation only accepts summary and steps.")
-    final_answer, source_lines = extract_terminal_final_answer(reference_code)
-    terminal_explanation = normalize_canonical_explanation(
-        {**raw_terminal, "finalAnswer": final_answer, "sourceLines": source_lines},
-        reference_code,
-        "finalAnswer",
-        1,
-        4,
-        "terminalExplanation",
-    )
     return {
         "explanations": [normalized_by_id[block_id] for block_id in block_ids],
-        "terminalExplanation": terminal_explanation,
+        "terminalExplanation": build_terminal_explanation(reference_code),
     }
 
 
@@ -651,16 +637,7 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
     terminal_explanation = None
     if has_canonical_explanations:
         validate_canonical_block_coverage(mermaid_node_ids, terminal_node_ids, normalized_blocks)
-        final_answer, source_lines = extract_terminal_final_answer(reference_code)
-        raw_terminal_explanation = data.get("terminalExplanation") or {}
-        terminal_explanation = normalize_canonical_explanation(
-            {**raw_terminal_explanation, "finalAnswer": final_answer, "sourceLines": source_lines},
-            reference_code,
-            "finalAnswer",
-            1,
-            4,
-            "terminalExplanation",
-        )
+        terminal_explanation = build_terminal_explanation(reference_code)
 
     raw_examples = data.get("examples", [])
     if not isinstance(raw_examples, list):
@@ -696,23 +673,61 @@ def normalize_generated_payload(data, fallback_prompt, fallback_code):
 
 
 def normalize_mermaid_node_shapes(mermaid, blocks):
-    normalized_mermaid = str(mermaid or "")
+    block_kinds = {
+        str(block.get("mermaidNodeId") or ""): str(block.get("kind") or "").lower()
+        for block in blocks or []
+    }
+    delimiters = {
+        "terminal": ("([", "])"),
+        "input": ("[/", "/]"),
+        "output": ("[/", "/]"),
+        "process": ("[", "]"),
+        "function": ("[", "]"),
+        "decision": ("{", "}"),
+        "loop": ("{", "}"),
+    }
+    normalized_lines = []
+    for line in str(mermaid or "").splitlines():
+        # Mask labels so brackets or node IDs inside their text cannot be rewritten.
+        matches = list(NODE_DECLARATION_PATTERN.finditer(mask_quoted_mermaid_text(line)))
+        for match in reversed(matches):
+            label = extract_shape_label(line[match.start(2):match.end(2)])
+            kind = block_kinds.get(match.group(1)) or mermaid_action_kind(label)
+            if kind not in delimiters:
+                continue
+            opening, closing = delimiters[kind]
+            shape = f'{opening}"{label}"{closing}'
+            line = line[:match.start(2)] + shape + line[match.end(2):]
+        normalized_lines.append(line)
+    return "\n".join(normalized_lines)
 
-    for block in blocks or []:
-        kind = str(block.get("kind") or "").strip().lower()
-        if kind not in {"input", "output"}:
-            continue
 
-        node_id = str(block.get("mermaidNodeId") or "").strip()
-        label = clean_mermaid_label(block.get("label"))
-        if not node_id or not label:
-            continue
-
-        pattern = re.compile(NODE_SHAPE_TEMPLATE.format(node_id=re.escape(node_id)))
-        replacement = rf'\1[/"{label}"/]'
-        normalized_mermaid = pattern.sub(replacement, normalized_mermaid, count=1)
-
-    return normalized_mermaid
+def mermaid_action_kind(label):
+    normalized = unicodedata.normalize("NFD", str(label or ""))
+    normalized = "".join(char for char in normalized if unicodedata.category(char) != "Mn")
+    normalized = normalized.strip().lower()
+    if normalized in {"inicio", "fim", "start", "end"}:
+        return "terminal"
+    if normalized.endswith("?") or re.match(r"^(enquanto|para cada|repetir enquanto|verificar se)\b", normalized):
+        return "decision"
+    if re.match(r"^(ler|leia|leitura|receber|receba|solicitar|solicite|entrada de dados)\b", normalized):
+        return "input"
+    if re.match(r"^(exibir|exiba|mostrar|mostre|imprimir|imprima|apresentar|apresente|saida de dados)\b", normalized):
+        return "output"
+    if re.match(
+        r"^(calcular|inicializar|atribuir|somar|acumular|incrementar|decrementar|converter)\b",
+        normalized,
+    ):
+        return "process"
+    if re.match(
+        r"^(criar|ordenar)\s+(?:um|uma|a|o)?\s*(lista|listas|vetor|vetores|dicionario|conjunto)\b",
+        normalized,
+    ) or re.match(
+        r"^(adicionar|remover)\b.*\s(a|na|ao|no|da|do|em)\s+(lista|listas|vetor|vetores|dicionario|conjunto)\b",
+        normalized,
+    ):
+        return "process"
+    return None
 
 
 def clean_mermaid_label(value):
@@ -815,51 +830,24 @@ def validate_canonical_block_coverage(mermaid_node_ids, terminal_node_ids, block
 
 def extract_terminal_final_answer(reference_code):
     try:
-        tree = ast.parse(reference_code)
+        ast.parse(reference_code)
     except SyntaxError as error:
         raise GeneratedPayloadError("terminalExplanation requires valid referenceCode.") from error
-    trailing_outputs = []
-    for statement in reversed(tree.body):
-        if not is_response_producing_statement(statement):
-            break
-        trailing_outputs.append(statement)
-    if not trailing_outputs:
-        complete_code = str(reference_code or "").strip()
-        if not complete_code:
-            raise GeneratedPayloadError("terminalExplanation requires non-empty referenceCode.")
-        return complete_code, list(range(1, complete_code.count("\n") + 2))
-    answer = extract_source_sequence(reference_code, trailing_outputs[-1], trailing_outputs[0])
-    start = reference_code.find(answer)
-    first = reference_code.count("\n", 0, start) + 1
-    return answer, list(range(first, first + answer.count("\n") + 1))
-
-def is_print_statement(statement):
-    return (
-        isinstance(statement, ast.Expr)
-        and isinstance(statement.value, ast.Call)
-        and isinstance(statement.value.func, ast.Name)
-        and statement.value.func.id == "print"
-    )
+    complete_code = str(reference_code or "").strip()
+    if not complete_code:
+        raise GeneratedPayloadError("terminalExplanation requires non-empty referenceCode.")
+    first_line = reference_code.count("\n", 0, reference_code.find(complete_code)) + 1
+    return complete_code, list(range(first_line, first_line + complete_code.count("\n") + 1))
 
 
-def is_response_producing_statement(statement):
-    if is_print_statement(statement):
-        return True
-
-    control_statements = (ast.If, ast.For, ast.While, ast.Try, ast.With)
-    match_statement = getattr(ast, "Match", None)
-    if match_statement is not None:
-        control_statements += (match_statement,)
-    return isinstance(statement, control_statements) and any(
-        is_print_statement(candidate) for candidate in ast.walk(statement)
-    )
-
-
-def extract_source_sequence(source, first_statement, last_statement):
-    lines = source.splitlines(keepends=True)
-    start = sum(len(line) for line in lines[: first_statement.lineno - 1]) + first_statement.col_offset
-    end = sum(len(line) for line in lines[: last_statement.end_lineno - 1]) + last_statement.end_col_offset
-    return source[start:end]
+def build_terminal_explanation(reference_code):
+    final_answer, source_lines = extract_terminal_final_answer(reference_code)
+    return {
+        "summary": "Fim do percurso. Veja a resolução completa no código gabarito abaixo.",
+        "finalAnswer": final_answer,
+        "sourceLines": source_lines,
+        "steps": ["Relacione os passos estudados no fluxograma com a sequência completa da solução."],
+    }
 
 
 def normalize_rubric(rubric):

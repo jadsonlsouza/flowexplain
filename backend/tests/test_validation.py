@@ -12,6 +12,7 @@ from flow_live.validation import (
     normalize_generated_explanations,
     normalize_generated_mermaid,
     normalize_generated_payload,
+    normalize_mermaid_node_shapes,
 )
 
 
@@ -124,6 +125,67 @@ def test_normalize_generated_mermaid_accepts_a_fenced_graph_document():
 
     assert normalized.startswith("flowchart TD\n")
     assert "```" not in normalized
+
+
+@pytest.mark.parametrize(
+    ("declaration", "expected"),
+    [
+        ('B["Ler temperatura"]', 'B[/"Ler temperatura"/]'),
+        ('B(["Receber nota"])', 'B[/"Receber nota"/]'),
+        ('B{"Imprimir resultado"}', 'B[/"Imprimir resultado"/]'),
+        ('B["Exibir média"]', 'B[/"Exibir média"/]'),
+        ('B[/"Calcular média"/]', 'B["Calcular média"]'),
+        ('B[/"Adicionar temperatura à lista"/]', 'B["Adicionar temperatura à lista"]'),
+        ('B["Há dados de entrada?"]', 'B{"Há dados de entrada?"}'),
+        ('B["Leitura concluída?"]', 'B{"Leitura concluída?"}'),
+        ('B["Enquanto houver valores"]', 'B{"Enquanto houver valores"}'),
+        ('B["Fim"]', 'B(["Fim"])'),
+    ],
+)
+def test_normalize_generated_mermaid_corrects_action_shapes_before_block_generation(declaration, expected):
+    mermaid = f'flowchart TD\nA(["Início"])\n{declaration}\nA --> B'
+    normalized = normalize_generated_mermaid({"mermaid": mermaid})
+    assert normalized == mermaid.replace(declaration, expected)
+    assert normalize_generated_mermaid({"mermaid": normalized}) == normalized
+
+
+def test_shape_normalization_preserves_quoted_brackets_ids_and_edges():
+    mermaid = 'flowchart TD\nA["Ler lista [valores]"] --> B["Mostrar A[valor] e caminho C:\\tmp"]'
+    assert normalize_generated_mermaid({"mermaid": mermaid}) == (
+        'flowchart TD\nA[/"Ler lista [valores]"/] --> B[/"Mostrar A[valor] e caminho C:\\tmp"/]'
+    )
+
+
+def test_shape_normalization_uses_block_kind_for_ambiguous_labels():
+    mermaid = 'flowchart TD\nA["Resultado"]\nB[/"Atualização"/]\nC["Condição"]\nA --> B\nB --> C'
+    blocks = [
+        {"mermaidNodeId": "A", "kind": "output"},
+        {"mermaidNodeId": "B", "kind": "process"},
+        {"mermaidNodeId": "C", "kind": "decision"},
+    ]
+    assert normalize_mermaid_node_shapes(mermaid, blocks) == (
+        'flowchart TD\nA[/"Resultado"/]\nB["Atualização"]\nC{"Condição"}\nA --> B\nB --> C'
+    )
+
+
+@pytest.mark.parametrize("action", ["Armazenar resultado no arquivo", "Armazenar lista no arquivo", "Adicionar lista ao arquivo"])
+def test_shape_normalization_preserves_external_storage_and_explicit_kinds(action):
+    mermaid = f'flowchart TD\nA[/"{action}"/]\nB["Atualizar relatório"]\nA --> B'
+    assert normalize_generated_mermaid({"mermaid": mermaid}) == mermaid
+    blocks = [
+        {"mermaidNodeId": "A", "kind": "output"},
+        {"mermaidNodeId": "B", "kind": "output"},
+    ]
+    assert normalize_mermaid_node_shapes(mermaid, blocks) == mermaid.replace(
+        'B["Atualizar relatório"]', 'B[/"Atualizar relatório"/]'
+    )
+
+
+def test_shape_normalization_keeps_printed_questions_as_output():
+    mermaid = "flowchart TD\nA[\"Mostrar a pergunta 'Continuar?'\"]"
+    assert normalize_generated_mermaid({"mermaid": mermaid}) == (
+        "flowchart TD\nA[/\"Mostrar a pergunta 'Continuar?'\"/]"
+    )
 
 
 def test_normalize_generated_mermaid_rejects_a_flowchart_prefix_that_is_not_the_keyword():
@@ -294,20 +356,19 @@ def test_canonicalize_ai_block_references_removes_only_unbound_optional_relation
     normalize_generated_blocks(canonical, payload["mermaid"])
 
 
-def test_normalize_generated_explanations_derives_terminal_output_from_reference_code():
+def test_normalize_generated_explanations_ignores_ai_terminal_and_uses_complete_code():
     payload = valid_payload()
     blocks = normalize_generated_blocks({"blocks": payload["blocks"]}, payload["mermaid"])
     explanations = staged_explanations_payload()
     explanations["terminalExplanation"]["finalAnswer"] = "modelo inventado"
 
-    with pytest.raises(GeneratedPayloadError, match="terminalExplanation only accepts summary and steps"):
-        normalize_generated_explanations(explanations, blocks, payload["referenceCode"])
-
-    explanations["terminalExplanation"].pop("finalAnswer")
     normalized = normalize_generated_explanations(explanations, blocks, payload["referenceCode"])
 
-    assert normalized["terminalExplanation"]["finalAnswer"] == "print(n * 2)"
-    assert normalized["terminalExplanation"]["sourceLines"] == [2]
+    assert normalized["terminalExplanation"]["finalAnswer"] == payload["referenceCode"]
+    assert normalized["terminalExplanation"]["sourceLines"] == [1, 2]
+    assert normalized["terminalExplanation"]["summary"] != explanations["terminalExplanation"]["summary"]
+    explanations.pop("terminalExplanation")
+    assert normalize_generated_explanations(explanations, blocks, payload["referenceCode"]) == normalized
 
 
 def test_terminal_explanation_falls_back_to_complete_reference_code_without_final_print():
@@ -339,7 +400,8 @@ def test_normalize_generated_explanations_accepts_concise_single_step_explanatio
     normalized = normalize_generated_explanations(explanations, blocks, payload["referenceCode"])
 
     assert normalized["explanations"][0]["steps"] == ["Lê e converte o valor informado."]
-    assert normalized["terminalExplanation"]["steps"] == ["Exibe o resultado final."]
+    assert len(normalized["terminalExplanation"]["steps"]) == 1
+    assert normalized["terminalExplanation"]["finalAnswer"] == payload["referenceCode"]
 
 
 def test_normalize_generated_explanations_derives_exact_snippet_from_line_range():
@@ -489,7 +551,7 @@ def test_assemble_generated_payload_remains_compatible_with_legacy_normalization
         payload["prompt"],
         payload["referenceCode"],
     )["mermaid"]
-    assert assembled["terminalExplanation"]["finalAnswer"] == "print(n * 2)"
+    assert assembled["terminalExplanation"]["finalAnswer"] == payload["referenceCode"]
 
 
 def test_normalize_generated_payload_keeps_valid_payload():
@@ -498,7 +560,7 @@ def test_normalize_generated_payload_keeps_valid_payload():
     assert normalized["title"] == "Dobro de um número"
     assert normalized["blocks"][0]["mermaidNodeId"] == "B"
     assert normalized["blocks"][0]["explanation"]["pythonSnippet"] == "n = int(input())"
-    assert normalized["terminalExplanation"]["finalAnswer"] == "print(n * 2)"
+    assert normalized["terminalExplanation"]["finalAnswer"] == valid_payload()["referenceCode"]
     assert normalized["examples"][0]["expected_stdout"] == "10\n"
 
 
@@ -541,7 +603,7 @@ def test_normalize_rejects_block_explanation_snippet_not_in_reference_code():
         normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
 
 
-def test_normalize_keeps_valid_terminal_explanation():
+def test_normalize_builds_a_local_terminal_explanation():
     normalized = normalize_generated_payload(
         valid_payload(),
         fallback_prompt="Prompt original",
@@ -549,12 +611,11 @@ def test_normalize_keeps_valid_terminal_explanation():
     )
 
     assert normalized["terminalExplanation"] == {
-        "summary": "Exibe o resultado final calculado.",
-        "finalAnswer": "print(n * 2)",
-        "sourceLines": [2],
+        "summary": "Fim do percurso. Veja a resolução completa no código gabarito abaixo.",
+        "finalAnswer": valid_payload()["referenceCode"],
+        "sourceLines": [1, 2],
         "steps": [
-            "Calcula o dobro do número lido.",
-            "Mostra o resultado para o usuário.",
+            "Relacione os passos estudados no fluxograma com a sequência completa da solução.",
         ],
     }
 
@@ -564,10 +625,10 @@ def test_normalize_derives_terminal_answer_when_ai_omits_the_final_output_statem
     payload["terminalExplanation"]["finalAnswer"] = "n * 2"
 
     normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
-    assert normalized["terminalExplanation"]["finalAnswer"] == "print(n * 2)"
+    assert normalized["terminalExplanation"]["finalAnswer"] == payload["referenceCode"]
 
 
-def test_normalize_derives_the_complete_trailing_output_sequence_for_terminal_answer():
+def test_normalize_terminal_answer_includes_inputs_and_multiple_outputs():
     payload = valid_payload()
     payload["referenceCode"] = "n = int(input())\nprint('Total: ', end='')\nprint(n * 2)"
     for block in payload["blocks"][1:]:
@@ -576,10 +637,10 @@ def test_normalize_derives_the_complete_trailing_output_sequence_for_terminal_an
     payload["terminalExplanation"]["sourceLines"] = [3]
 
     normalized = normalize_generated_payload(payload, fallback_prompt="Prompt original", fallback_code="print(1)")
-    assert normalized["terminalExplanation"]["finalAnswer"] == "print('Total: ', end='')\nprint(n * 2)"
+    assert normalized["terminalExplanation"]["finalAnswer"] == payload["referenceCode"]
 
 
-def test_extract_terminal_answer_keeps_a_final_conditional_output_block():
+def test_extract_terminal_answer_keeps_the_complete_program_with_conditional_outputs():
     source = (
         "nota = int(input())\n"
         "if nota >= 7:\n"
@@ -590,8 +651,8 @@ def test_extract_terminal_answer_keeps_a_final_conditional_output_block():
 
     answer, source_lines = extract_terminal_final_answer(source)
 
-    assert answer == "if nota >= 7:\n    print('Aprovado')\nelse:\n    print('Reprovado')"
-    assert source_lines == [2, 3, 4, 5]
+    assert answer == source
+    assert source_lines == [1, 2, 3, 4, 5]
 
 
 def test_normalize_rejects_canonical_payload_missing_a_nonterminal_mermaid_node():

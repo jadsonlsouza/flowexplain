@@ -193,10 +193,6 @@ class StagedGenerator:
                     "steps": ["Calcula o dobro.", "Exibe o resultado."],
                 },
             ],
-            "terminalExplanation": {
-                "summary": "Encerra mostrando o resultado.",
-                "steps": ["Calcula o dobro.", "Exibe a resposta final."],
-            },
         }
 
     @classmethod
@@ -852,7 +848,7 @@ def test_create_draft_assembles_the_complete_staged_payload(tmp_path):
     ]
     assert [block["id"] for block in draft["blocks"]] == ["read", "show"]
     assert draft["blocks"][0]["explanation"]["pythonSnippet"] == "n = int(input())"
-    assert draft["terminalExplanation"]["finalAnswer"] == "print(n * 2)"
+    assert draft["terminalExplanation"]["finalAnswer"] == "n = int(input())\nprint(n * 2)"
     assert [call[0] for call in generator.calls] == [
         "generate_mermaid",
         "generate_blocks",
@@ -1868,6 +1864,32 @@ def test_evaluator_import_row_uses_stages_and_recovers_on_a_later_row(tmp_path):
     exercises = client.get("/api/evaluator/exercises").get_json()["exercises"]
     assert len(exercises) == 1
     assert exercises[0]["prompt"] == "Válida"
+
+
+@pytest.mark.parametrize("endpoint", ["/api/exercises/drafts", "/api/evaluator/import-row"])
+def test_generation_corrects_shapes_before_criteria_without_extra_api_calls(tmp_path, endpoint):
+    generator = StagedGenerator()
+    generator.mermaid = generator.mermaid.replace('[/"', '["').replace('"/]', '"]')
+    app = create_app({
+        "TESTING": True,
+        "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+        "GENERATOR": generator,
+        "ASSISTANT": None,
+    })
+    request = staged_request_payload()
+    if endpoint.endswith("import-row"):
+        request = {"enunciado": request["prompt"], "codigo": request["referenceCode"], "assunto": "Entrada"}
+    response = app.test_client().post(endpoint, json=request)
+
+    assert response.status_code == 201, response.get_json()
+    exercise = response.get_json()["exercise"]
+    assert exercise["mermaid"] == StagedGenerator.mermaid
+    assert generator.calls[1][4] == StagedGenerator.mermaid
+    assert generator.calls[2][3] == StagedGenerator.mermaid
+    assert exercise["terminalExplanation"]["finalAnswer"] == "n = int(input())\nprint(n * 2)"
+    assert [call[0] for call in generator.calls] == [
+        "generate_mermaid", "generate_blocks", "generate_explanations",
+    ]
 
 
 def test_evaluator_csv_import_uses_stages_and_continues_after_a_stage_error(tmp_path):

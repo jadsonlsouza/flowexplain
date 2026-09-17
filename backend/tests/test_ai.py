@@ -154,7 +154,7 @@ def test_explanation_generation_messages_include_fixed_code_and_blocks_without_f
     assert "sourceStartLine" in system_prompt
     assert "sourceEndLine" in system_prompt
     assert "extrai o trecho literal diretamente" in system_prompt
-    assert "derivados localmente" in system_prompt
+    assert "monta o Fim localmente" in system_prompt
     assert "finalAnswer" not in system_prompt
     assert user_payload["referenceCode"] == reference_code
     assert user_payload["mermaid"] == staged_mermaid_fixture()
@@ -257,7 +257,9 @@ def test_generation_messages_require_canonical_explanations_from_reference_code(
 
     assert "terminalExplanation" in system_prompt
     assert "pythonSnippet" in system_prompt
-    assert "extrai a resposta final diretamente do gabarito" in system_prompt
+    assert "código completo do gabarito" in system_prompt
+    assert "worked examples" in system_prompt
+    assert "CLASSIFICAÇÃO PELA AÇÃO PRINCIPAL" in system_prompt
     assert "sourceLines" in system_prompt
     assert "literal, contínuo e não vazio" in system_prompt
     assert "não pode inventar código, variáveis, comportamento ou linhas" in system_prompt.lower()
@@ -692,6 +694,9 @@ def test_explanation_messages_ground_each_step_in_problem_and_numbered_reference
     assert "resolução do problema" in system_prompt
     assert "sourceStartLine" in system_prompt
     assert "Não retorne pythonSnippet" in system_prompt
+    assert "worked examples" in system_prompt
+    assert "mesmos dados" in system_prompt
+    assert "Não gere terminalExplanation" in system_prompt
     assert user_payload["prompt"] == "Leia uma nota e informe o dobro."
     assert user_payload["numberedReferenceCode"].startswith("1: nota = int(input())")
 
@@ -707,10 +712,6 @@ def test_explanation_generation_uses_strict_schema_with_every_block_id():
                 "steps": ["Passo."],
             }
             for block in blocks
-        },
-        "terminalExplanation": {
-            "summary": "Conclusão.",
-            "steps": ["Fim."],
         },
     }
     client = FakeClient(json.dumps(payload))
@@ -729,6 +730,9 @@ def test_explanation_generation_uses_strict_schema_with_every_block_id():
     assert response_format["json_schema"]["strict"] is True
     assert explanation_schema["required"] == ["read_note", "calculate_result"]
     assert explanation_schema["additionalProperties"] is False
+    schema = response_format["json_schema"]["schema"]
+    assert schema["required"] == ["explanations"]
+    assert set(schema["properties"]) == {"explanations"}
 
 
 def test_openai_service_requests_short_block_explanation():

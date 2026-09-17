@@ -261,6 +261,35 @@ RUBRIC_BLOCKS_RESPONSE_FORMAT = {
 }
 
 
+MERMAID_ACTION_SHAPES = """
+CLASSIFICAÇÃO PELA AÇÃO PRINCIPAL
+- Comece os rótulos de entrada com 'Ler' ou 'Receber' e os de saída com 'Exibir', 'Mostrar' ou 'Imprimir'. Use paralelogramo nos dois casos, inclusive para mensagens de erro e resultados dentro de laços.
+- input(), leitura de arquivo ou recebimento externo: A[/"Ler temperatura"/]. print(), exibição ou gravação externa: B[/"Exibir média"/]. Não use retângulo, documento, cilindro ou terminal para entrada/saída.
+- Cálculos, atribuições e alterações internas de listas são processamento: C["Calcular média"], D["Criar lista"], E["Adicionar temperatura à lista"]. Armazenar na lista não é saída de dados.
+- Testes e condições de repetição usam losango: F{"Há valores para ler?"}, G{"Nota é válida?"}. Mencionar 'ler' ou 'saída' em uma pergunta não a transforma em entrada/saída.
+- Use terminal exclusivamente em A(["Início"]) e Z(["Fim"]). Fim representa encerramento, nunca impressão de um resultado.
+- Separe leitura, processamento e saída em nós próprios quando houver ações distintas. Exemplo: Ler valor (paralelogramo) -> Calcular dobro (retângulo) -> Exibir dobro (paralelogramo) -> Fim (terminal).
+""".strip()
+
+WORKED_EXAMPLE_GUIDANCE = """
+EXPLICAÇÕES POR EXEMPLOS RESOLVIDOS (worked examples)
+Atue como professor de Pensamento Computacional: explique a resolução do problema, não apenas a sintaxe.
+Escolha um exemplo ilustrativo pequeno, compatível com o enunciado e o código. Use os mesmos dados e acompanhe seus valores ao longo dos blocos, sem reiniciar ou trocar o exemplo a cada explicação.
+Em summary, explique o subobjetivo do bloco no problema. Em steps, mostre passo a passo o estado anterior, a operação ou decisão, o estado resultante e por que o próximo passo é necessário. Use de 1 a 5 passos curtos, sem repetir o resumo.
+Para entrada, mostre um valor recebido e onde fica guardado. Para processamento, mostre a transformação concreta. Para saída, mostre o resultado do exemplo e seu significado no problema.
+Para decisões, avalie a condição com os valores do exemplo e indique qual ramo segue. Se explicar o outro ramo, identifique explicitamente um cenário alternativo, sem fingir que ambos ocorrem na mesma execução.
+Para laços, ilustre uma ou duas iterações, o que muda e a condição de parada. Não invente iterações nem resultados incompatíveis com o gabarito.
+Relacione cada explicação ao enunciado, ao código e às conexões reais do fluxograma. Pode citar variáveis, expressões e trechos Python. Não diga que executou o código: é uma simulação didática. Não copie o exemplo abaixo para problemas diferentes.
+
+EXEMPLO DO ESTILO ESPERADO
+Problema: ler uma quantidade e mostrar seu dobro. Código: quantidade = int(input()); dobro = quantidade * 2; print(dobro).
+Ler quantidade: summary='Obter a quantidade que queremos dobrar.' steps=['No exemplo ilustrativo, a entrada é 3; quantidade passa a guardar 3.', 'Esse valor será usado no cálculo do próximo bloco.']
+Calcular dobro: summary='Determinar uma quantidade duas vezes maior.' steps=['Antes do cálculo, quantidade vale 3.', 'dobro = quantidade * 2 transforma 3 em 6 e guarda 6 em dobro.', 'O próximo bloco vai apresentar esse resultado.']
+Exibir dobro: summary='Comunicar a quantidade dobrada pedida pelo problema.' steps=['dobro já vale 6; print(dobro) mostra 6.', 'A saída responde ao problema para a entrada 3; o fluxo segue para Fim.']
+Este é um exemplo pedagógico, não o formato de saída: respeite o contrato JSON e os IDs recebidos.
+""".strip()
+
+
 def build_mermaid_generation_messages(prompt, reference_code, subject):
     system = """
 Você é um tutor de programação Python e gerador de fluxogramas interativos.
@@ -292,6 +321,8 @@ Conexões devem usar X --> Y, com rótulos como X -- "Sim" --> Y quando necessá
 Toda origem e todo destino de conexão deve ser um ID de nó declarado em sua própria linha. Nunca use palavras de rótulos, como principal ou extra, como origem ou destino de uma seta.
 A última ação do bloco do loop DEVE se conectar de volta ao nó da condição principal para fechar o ciclo visual.
 
+__MERMAID_ACTION_SHAPES__
+
 CONTRATO DO JSON
 Retorne exatamente {"mermaid":"..."}.
 
@@ -302,7 +333,7 @@ AUTOVERIFICAÇÃO SILENCIOSA ANTES DE RESPONDER
 - Confirme que cada laço possui uma seta de retorno para sua condição.
 - Confirme que não há HTML, nós implícitos, setas encadeadas ou texto de código Python nos rótulos.
 Se algum item falhar, corrija internamente antes de emitir o único JSON final. Não descreva essa verificação.
-""".strip()
+""".replace("__MERMAID_ACTION_SHAPES__", MERMAID_ACTION_SHAPES).strip()
     user = {
         "subject": subject,
         "prompt": prompt,
@@ -431,22 +462,8 @@ def build_explanation_response_format(blocks, reference_code):
                         "required": list(explanations_properties),
                         "additionalProperties": False,
                     },
-                    "terminalExplanation": {
-                        "type": "object",
-                        "properties": {
-                            "summary": {"type": "string", "minLength": 1},
-                            "steps": {
-                                "type": "array",
-                                "items": {"type": "string", "minLength": 1},
-                                "minItems": 1,
-                                "maxItems": 4,
-                            },
-                        },
-                        "required": ["summary", "steps"],
-                        "additionalProperties": False,
-                    },
                 },
-                "required": ["explanations", "terminalExplanation"],
+                "required": ["explanations"],
                 "additionalProperties": False,
             },
         },
@@ -456,27 +473,25 @@ def build_explanation_response_format(blocks, reference_code):
 def build_explanation_generation_messages(prompt, reference_code, mermaid, blocks):
     system = """
 Você é um professor de Pensamento Computacional e programação Python.
-Responda exclusivamente com JSON válido contendo apenas explanations e terminalExplanation.
-Cada explicação deve explicar como o bloco contribui para a resolução do problema descrito no enunciado.
-Mostre o objetivo do passo, quais dados ele recebe ou transforma, por que ele é necessário e como se conecta ao passo anterior e ao próximo.
-Priorize o raciocínio da solução: decomposição do problema, reconhecimento de padrões, abstração e construção do algoritmo. Explique a sintaxe Python como apoio, não como foco exclusivo.
-Use linguagem didática, progressiva e concreta. Pode citar nomes, expressões e linhas do código gabarito.
+Responda exclusivamente com JSON válido contendo apenas explanations, um objeto indexado pelos IDs recebidos.
+__WORKED_EXAMPLE_GUIDANCE__
+
+CONTRATO DAS EXPLICAÇÕES
 Para cada ID recebido, retorne summary, sourceStartLine, sourceEndLine e steps.
 sourceStartLine e sourceEndLine são linhas 1-indexadas do código numerado e devem delimitar o menor trecho contínuo que implementa o bloco.
 Nunca escolha uma linha vazia. O início e o fim do intervalo devem apontar para linhas que contenham código; inclua linhas vazias internas somente quando fizerem parte do trecho contínuo necessário.
 Não retorne pythonSnippet nem sourceLines: o serviço extrai o trecho literal diretamente do código gabarito usando o intervalo informado.
 steps deve conter de 1 a 5 strings não vazias.
-terminalExplanation deve conter apenas summary e steps; seus steps devem conter de 1 a 4 strings não vazias.
-Na explicação terminal, descreva como a solução conclui o problema e produz a resposta final. A resposta e o código final são derivados localmente do gabarito e não devem ser fornecidos.
+Não gere terminalExplanation nem explicações para Início/Fim. O serviço monta o Fim localmente com o código completo do gabarito; não repita a última explicação como conclusão.
 
 AUTOVERIFICAÇÃO SILENCIOSA ANTES DE RESPONDER
 - Confirme que existe exatamente uma explicação para cada id recebido.
 - Confira se os intervalos existem no código numerado e correspondem ao papel do bloco.
 - Confirme que cada explicação está vinculada simultaneamente ao enunciado, ao fluxograma e ao código gabarito.
-- Confirme que cada lista steps possui entre 1 e 5 itens e que terminalExplanation possui entre 1 e 4.
+- Confirme que cada lista steps possui entre 1 e 5 itens e demonstra o raciocínio com valores consistentes do exemplo.
 - Confirme que não há IDs extras, pythonSnippet, sourceLines ou resposta final inventada.
 Se algum item falhar, corrija internamente antes de emitir o único JSON final. Não descreva essa verificação.
-""".strip()
+""".replace("__WORKED_EXAMPLE_GUIDANCE__", WORKED_EXAMPLE_GUIDANCE).strip()
     user = {
         "prompt": prompt,
         "referenceCode": reference_code,
@@ -583,17 +598,23 @@ Proibido usar \\n ou \\\\n dentro de textos de nós.
 Conexões devem usar X --> Y, com rótulos como X -- "Sim" --> Y quando necessário.
 A última ação do bloco do loop DEVE se conectar de volta ao nó da condição principal para fechar o ciclo visual.
 
+__MERMAID_ACTION_SHAPES__
+
+__WORKED_EXAMPLE_GUIDANCE__
+
 CONTRATO DO JSON
-O JSON deve conter title, subject, prompt, referenceCode, mermaid, blocks, terminalExplanation e examples.
+O JSON deve conter title, subject, prompt, referenceCode, mermaid, blocks e examples.
 Cada bloco deve conter id, mermaidNodeId, label, kind, rubric, hint e explanation.
 Todo nó de ação, decisão, entrada ou saída do Mermaid deve ter exatamente um bloco em blocks com mermaidNodeId correspondente.
 Somente os nós de Início e Fim podem ficar fora de blocks.
 Todo bloco Mermaid que não seja Início ou Fim deve ter uma explanation canônica com summary, pythonSnippet, sourceLines e steps.
 summary deve ser não vazio. pythonSnippet deve ser um trecho literal, contínuo e não vazio de referenceCode. sourceLines deve ser uma lista ordenada e não vazia de linhas 1-indexadas que cubra exatamente pythonSnippet. steps deve conter de 1 a 5 strings não vazias.
-terminalExplanation é um campo do exercício, não de blocks, e deve conter apenas summary e steps. steps deve conter de 1 a 4 strings não vazias.
-Não pode inventar código, variáveis, comportamento ou linhas de código-fonte. As explicações de entrada, saída, decisão e loop devem tratar o papel real do respectivo trecho no código-fonte. Para o terminal Fim, explique apenas o encerramento; o sistema extrai a resposta final diretamente do gabarito.
+Não gere terminalExplanation: o sistema monta o Fim localmente com o código completo do gabarito.
+Não pode inventar código, variáveis, comportamento ou linhas de código-fonte. As explicações de entrada, saída, decisão e loop devem tratar o papel real do respectivo trecho no código-fonte.
 __STRUCTURAL_RUBRIC_CONTRACT__
-""".replace("__STRUCTURAL_RUBRIC_CONTRACT__", STRUCTURAL_RUBRIC_CONTRACT).strip()
+""".replace("__STRUCTURAL_RUBRIC_CONTRACT__", STRUCTURAL_RUBRIC_CONTRACT).replace(
+        "__MERMAID_ACTION_SHAPES__", MERMAID_ACTION_SHAPES
+    ).replace("__WORKED_EXAMPLE_GUIDANCE__", WORKED_EXAMPLE_GUIDANCE).strip()
     user = {
         "subject": subject,
         "prompt": prompt,
