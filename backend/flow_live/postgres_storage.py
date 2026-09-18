@@ -204,12 +204,14 @@ class PostgresExerciseStore(ExerciseStore):
         with self.connect() as connection:
             # Gunicorn workers initialize together; serialize DDL to avoid catalog deadlocks.
             connection.execute("select pg_advisory_xact_lock(73194721)")
-            for statement in POSTGRES_SCHEMA.split(";"):
-                if statement.strip():
-                    connection.execute(statement)
-            for table in POSTGRES_TABLES:
-                connection.execute(f"alter table {table} enable row level security")
-                connection.execute(_postgres_security_statement(table))
+            connection.execute(POSTGRES_SCHEMA)
+            connection.execute(
+                "\n".join(
+                    f"alter table {table} enable row level security;"
+                    + _postgres_security_statement(table)
+                    for table in POSTGRES_TABLES
+                )
+            )
 
     def create_draft(self, payload):
         now = utc_now()
