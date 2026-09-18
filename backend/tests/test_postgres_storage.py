@@ -1,4 +1,5 @@
 import os
+from contextlib import nullcontext
 
 import pytest
 
@@ -40,6 +41,9 @@ def test_postgres_schema_initialization_enables_rls_and_revokes_data_api_roles()
 
         def execute(self, statement):
             self.statements.append(statement.strip())
+
+        def transaction(self):
+            return nullcontext()
 
     connection = RecordingConnection()
     store = object.__new__(PostgresExerciseStore)

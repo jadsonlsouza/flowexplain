@@ -202,16 +202,17 @@ class PostgresExerciseStore(ExerciseStore):
 
     def init_db(self):
         with self.connect() as connection:
-            # Gunicorn workers initialize together; serialize DDL to avoid catalog deadlocks.
-            connection.execute("select pg_advisory_xact_lock(73194721)")
-            connection.execute(POSTGRES_SCHEMA)
-            connection.execute(
-                "\n".join(
-                    f"alter table {table} enable row level security;"
-                    + _postgres_security_statement(table)
-                    for table in POSTGRES_TABLES
+            with connection.transaction():
+                # Cloud Run instances can initialize together; serialize their DDL transaction.
+                connection.execute("select pg_advisory_xact_lock(73194721)")
+                connection.execute(POSTGRES_SCHEMA)
+                connection.execute(
+                    "\n".join(
+                        f"alter table {table} enable row level security;"
+                        + _postgres_security_statement(table)
+                        for table in POSTGRES_TABLES
+                    )
                 )
-            )
 
     def create_draft(self, payload):
         now = utc_now()
