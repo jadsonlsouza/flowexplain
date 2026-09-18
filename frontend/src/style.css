@@ -162,6 +162,15 @@ pre,
   gap: 16px;
 }
 
+.form-grid.two-columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.access-code-list {
+  display: grid;
+  gap: 10px;
+}
+
 .field {
   display: grid;
   gap: 7px;
@@ -559,7 +568,9 @@ pre,
 .decision-option { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .decision-option input { width: 16px; height: 16px; }
 .reference-code { margin: 0; overflow: auto; border: 1px solid #dbe4ee; border-radius: 8px; background: #f8fafc; padding: 12px; white-space: pre-wrap; }
-@media (max-width: 900px) { .evaluator-review { grid-template-columns: 1fr; } }
+@media (max-width: 900px) {
+  .evaluator-review, .form-grid.two-columns { grid-template-columns: 1fr; }
+}
 
 .code-pill {
   width: fit-content;

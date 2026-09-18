@@ -2170,6 +2170,49 @@ def test_evaluator_lists_exercises_and_creates_and_lists_batch(client):
     assert batches.get_json()["batches"] == [created.get_json()["batch"]]
 
 
+def test_evaluator_creates_random_non_repeating_batches(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": StagedGenerator(),
+            "ASSISTANT": None,
+        }
+    )
+    client = app.test_client()
+    exercise_ids = []
+    for index in range(6):
+        created = client.post(
+            "/api/exercises/drafts",
+            json=staged_request_payload(prompt=f"Leia o número {index}."),
+        ).get_json()["exercise"]
+        client.post(f"/api/exercises/{created['id']}/approve")
+        exercise_ids.append(created["id"])
+
+    response = client.post(
+        "/api/evaluator/batches/random",
+        json={"name": "Piloto", "reviewerCount": 2, "questionsPerReviewer": 3},
+    )
+
+    assert response.status_code == 201
+    batches = response.get_json()["batches"]
+    assert [batch["name"] for batch in batches] == ["Piloto - Avaliador 1", "Piloto - Avaliador 2"]
+    assert all(batch["exerciseCount"] == 3 for batch in batches)
+    assert len({batch["accessCode"] for batch in batches}) == 2
+
+    assigned_ids = []
+    for batch in batches:
+        session = client.post(
+            "/api/evaluator/access",
+            json={"accessCode": batch["accessCode"], "reviewerName": f"Revisor {batch['id']}"},
+        ).get_json()["session"]
+        progress = client.get(f"/api/evaluator/sessions/{session['id']}").get_json()["progress"]
+        assigned_ids.extend(question["id"] for question in progress["questions"])
+
+    assert set(assigned_ids) == set(exercise_ids)
+    assert len(assigned_ids) == len(set(assigned_ids))
+
+
 def test_evaluator_deletes_only_the_selected_batch_and_its_review_data(client):
     first_exercise = create_approved_exercise(client)
     second_exercise = create_approved_exercise(client)

@@ -172,6 +172,26 @@ describe('ApiClient', () => {
     );
   });
 
+  it('creates random evaluator batches in one request', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ batches: [{ id: 'b1' }, { id: 'b2' }] }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+
+    await expect(client.createRandomEvaluatorBatches({
+      name: 'Piloto', reviewerCount: 2, questionsPerReviewer: 3,
+    })).resolves.toEqual([{ id: 'b1' }, { id: 'b2' }]);
+
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:4000/api/evaluator/batches/random',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ name: 'Piloto', reviewerCount: 2, questionsPerReviewer: 3 }),
+      }),
+    );
+  });
+
   it('deletes an evaluator batch', async () => {
     global.fetch = vi.fn(async () => ({
       ok: true,

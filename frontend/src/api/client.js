@@ -152,6 +152,14 @@ export class ApiClient {
     return data.batch;
   }
 
+  async createRandomEvaluatorBatches(payload) {
+    const data = await this.request('/api/evaluator/batches/random', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return data.batches || [];
+  }
+
   async deleteEvaluatorBatch(batchId) {
     return this.request(`/api/evaluator/batches/${encodeURIComponent(batchId)}`, {
       method: 'DELETE',

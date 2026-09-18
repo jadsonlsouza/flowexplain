@@ -8,6 +8,8 @@ const batches = ref([]);
 const selectedIds = ref([]);
 const batchName = ref('');
 const createdBatch = ref(null);
+const randomBatch = ref({ name: '', reviewerCount: 1, questionsPerReviewer: 1 });
+const generatedRandomBatches = ref([]);
 const error = ref('');
 const loading = ref(false);
 
@@ -47,6 +49,26 @@ async function createBatch() {
   }
 }
 
+async function createRandomBatches() {
+  const payload = {
+    name: randomBatch.value.name.trim(),
+    reviewerCount: Number(randomBatch.value.reviewerCount),
+    questionsPerReviewer: Number(randomBatch.value.questionsPerReviewer),
+  };
+  if (!payload.name || payload.reviewerCount < 1 || payload.questionsPerReviewer < 1) return;
+  loading.value = true;
+  error.value = '';
+  try {
+    generatedRandomBatches.value = await props.api.createRandomEvaluatorBatches(payload);
+    randomBatch.value = { name: '', reviewerCount: 1, questionsPerReviewer: 1 };
+    batches.value = await props.api.listEvaluatorBatches();
+  } catch (err) {
+    error.value = err.message || 'Não foi possível gerar as avaliações aleatórias.';
+  } finally {
+    loading.value = false;
+  }
+}
+
 async function deleteBatch(batch) {
   const confirmed = window.confirm(
     `Excluir o lote "${batch.name}"? As avaliações e observações dos avaliadores deste lote serão apagadas. As questões do catálogo permanecerão disponíveis.`,
@@ -71,6 +93,46 @@ onMounted(load);
 
 <template>
   <section class="stack">
+    <section class="panel stack">
+      <div class="section-heading">
+        <p class="eyebrow">Distribuição automática</p>
+        <h2>Gerar avaliações aleatórias</h2>
+        <p class="muted">Cada questão será atribuída a apenas um avaliador.</p>
+      </div>
+      <div class="form-grid two-columns">
+        <label class="field">
+          <span>Nome-base da campanha</span>
+          <input v-model="randomBatch.name" data-testid="random-batch-name" placeholder="Ex.: Avaliação piloto" />
+        </label>
+        <label class="field">
+          <span>Número de avaliadores</span>
+          <input v-model.number="randomBatch.reviewerCount" data-testid="random-reviewer-count" type="number" min="1" step="1" />
+        </label>
+        <label class="field">
+          <span>Questões por avaliador</span>
+          <input v-model.number="randomBatch.questionsPerReviewer" data-testid="random-questions-per-reviewer" type="number" min="1" step="1" />
+        </label>
+      </div>
+      <p class="field-note">Serão necessárias {{ randomBatch.reviewerCount * randomBatch.questionsPerReviewer }} questões com explicações disponíveis.</p>
+      <p v-if="error" class="status status-error">{{ error }}</p>
+      <div class="button-row">
+        <button
+          data-testid="create-random-evaluator-batches"
+          class="button primary"
+          type="button"
+          :disabled="loading || !randomBatch.name.trim() || randomBatch.reviewerCount < 1 || randomBatch.questionsPerReviewer < 1"
+          @click="createRandomBatches"
+        >
+          Gerar códigos
+        </button>
+      </div>
+      <div v-if="generatedRandomBatches.length" class="access-code-list">
+        <div v-for="batch in generatedRandomBatches" :key="batch.id" class="access-code-box">
+          <span>{{ batch.name }} · {{ batch.exerciseCount }} questão(ões)</span>
+          <strong>{{ batch.accessCode }}</strong>
+        </div>
+      </div>
+    </section>
     <section class="panel stack">
       <div class="section-heading">
         <p class="eyebrow">Avaliadores</p>

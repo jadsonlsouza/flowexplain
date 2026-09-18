@@ -324,6 +324,17 @@ def create_app(test_config=None):
             return jsonify({"error": str(exc)}), 400
         return jsonify({"batch": batch}), 201
 
+    @app.post("/api/evaluator/batches/random")
+    def create_random_evaluator_batches():
+        payload = request.get_json(silent=True) or {}
+        try:
+            batches = store.create_random_evaluator_batches(
+                payload.get("name"), payload.get("reviewerCount"), payload.get("questionsPerReviewer")
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"batches": batches}), 201
+
     @app.delete("/api/evaluator/batches/<batch_id>")
     def delete_evaluator_batch(batch_id):
         try:

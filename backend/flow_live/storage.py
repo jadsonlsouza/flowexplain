@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from random import SystemRandom
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -546,6 +547,70 @@ class ExerciseStore:
             "exerciseCount": len(snapshots),
             "createdAt": now,
         }
+
+    def create_random_evaluator_batches(self, name, reviewer_count, questions_per_reviewer):
+        cleaned_name, reviewer_count, questions_per_reviewer = validate_random_batch_request(
+            name, reviewer_count, questions_per_reviewer
+        )
+        required_count = reviewer_count * questions_per_reviewer
+        now = utc_now()
+
+        with self.connect() as conn:
+            eligible_rows = conn.execute(
+                """
+                select e.id
+                  from exercises e
+                 where e.status = 'approved'
+                   and not exists (
+                       select 1
+                         from flow_blocks b
+                        where b.exercise_id = e.id and b.explanation_json is null
+                   )
+                 order by e.id
+                """
+            ).fetchall()
+            eligible_ids = [row["id"] for row in eligible_rows]
+            if len(eligible_ids) < required_count:
+                raise ValueError(
+                    f"São necessárias {required_count} questões elegíveis, mas existem apenas {len(eligible_ids)}."
+                )
+
+            assigned_ids = SystemRandom().sample(eligible_ids, required_count)
+            batches = []
+            for reviewer_index in range(reviewer_count):
+                exercise_ids = assigned_ids[
+                    reviewer_index * questions_per_reviewer:(reviewer_index + 1) * questions_per_reviewer
+                ]
+                batch_id = uuid4().hex
+                access_code = create_access_code(conn)
+                batch_name = f"{cleaned_name} - Avaliador {reviewer_index + 1}"
+                conn.execute(
+                    """
+                    insert into evaluator_batches (id, name, access_code, status, created_at)
+                    values (?, ?, ?, 'open', ?)
+                    """,
+                    (batch_id, batch_name, access_code, now),
+                )
+                for sort_order, exercise_id in enumerate(exercise_ids):
+                    exercise = get_exercise_from_connection(conn, exercise_id)
+                    snapshot = serialize_exercise_snapshot(exercise)
+                    conn.execute(
+                        """
+                        insert into evaluator_batch_exercises (batch_id, exercise_id, sort_order, snapshot_json)
+                        values (?, ?, ?, ?)
+                        """,
+                        (batch_id, exercise_id, sort_order, json.dumps(snapshot, ensure_ascii=False)),
+                    )
+                batches.append({
+                    "id": batch_id,
+                    "name": batch_name,
+                    "accessCode": access_code,
+                    "status": "open",
+                    "exerciseCount": questions_per_reviewer,
+                    "createdAt": now,
+                })
+
+        return batches
 
     def list_evaluator_batches(self):
         with self.connect() as conn:
@@ -1130,6 +1195,14 @@ def validate_exercise_ids(exercise_ids):
     if len(set(exercise_ids)) != len(exercise_ids):
         raise ValueError("exercise_ids must be distinct.")
     return exercise_ids
+
+
+def validate_random_batch_request(name, reviewer_count, questions_per_reviewer):
+    cleaned_name = clean_evaluator_name(name, "Batch name")
+    values = (reviewer_count, questions_per_reviewer)
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in values):
+        raise ValueError("Reviewer count and questions per reviewer must be positive integers.")
+    return cleaned_name, reviewer_count, questions_per_reviewer
 
 
 def create_access_code(conn):
