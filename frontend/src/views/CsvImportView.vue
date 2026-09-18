@@ -53,7 +53,7 @@ async function importCsv() {
     <div class="section-heading">
       <p class="eyebrow">Avaliadores</p>
       <h2>Importar questões</h2>
-      <p class="muted">Envie um CSV UTF-8 com as colunas <code>enunciado</code>, <code>codigo</code> e, opcionalmente, <code>assunto</code>.</p>
+      <p class="muted">Envie um CSV UTF-8 com <code>enunciado</code> e <code>codigo</code>. Use <code>nome</code> para definir o título de cada questão e, opcionalmente, <code>assunto</code>.</p>
     </div>
     <div class="form-grid">
       <label class="field">

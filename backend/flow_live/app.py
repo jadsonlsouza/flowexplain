@@ -63,6 +63,12 @@ def require_fields(payload, fields):
     return [field for field in fields if not clean(payload.get(field))]
 
 
+def apply_imported_title(generated, title):
+    if not title:
+        return generated
+    return {**generated, "title": title}
+
+
 def normalize_regenerated_blocks(exercise, generated):
     if not isinstance(generated, dict):
         raise GeneratedPayloadError("Generated payload must be a JSON object.")
@@ -204,8 +210,10 @@ def create_app(test_config=None):
         if len(column_names) != len(columns) or column_names not in (
             {"enunciado", "codigo"},
             {"enunciado", "codigo", "assunto"},
+            {"enunciado", "codigo", "nome"},
+            {"enunciado", "codigo", "assunto", "nome"},
         ):
-            return jsonify({"error": "CSV columns must be enunciado, codigo, and optional assunto."}), 400
+            return jsonify({"error": "CSV columns must include enunciado and codigo, with optional assunto and nome."}), 400
 
         rows = []
         for source_row, row in enumerate(reader, start=1):
@@ -214,6 +222,7 @@ def create_app(test_config=None):
             prompt = clean(row.get("enunciado"))
             reference_code = clean(row.get("codigo"))
             subject = clean(row.get("assunto"))
+            title = clean(row.get("nome"))
             missing = require_fields(
                 {"prompt": prompt, "referenceCode": reference_code},
                 ["prompt", "referenceCode"],
@@ -222,12 +231,15 @@ def create_app(test_config=None):
                 rows.append({"row": source_row, "error": ", ".join(missing)})
                 continue
             try:
-                normalized = generate_complete_exercise(
-                    generator,
-                    prompt,
-                    reference_code,
-                    subject,
-                    [],
+                normalized = apply_imported_title(
+                    generate_complete_exercise(
+                        generator,
+                        prompt,
+                        reference_code,
+                        subject,
+                        [],
+                    ),
+                    title,
                 )
                 exercise_id = store.create_draft(normalized)
                 exercise = store.approve_exercise(exercise_id)
@@ -263,6 +275,7 @@ def create_app(test_config=None):
         prompt = clean(payload.get("enunciado"))
         reference_code = clean(payload.get("codigo"))
         subject = clean(payload.get("assunto"))
+        title = clean(payload.get("nome"))
         missing = require_fields({"prompt": prompt, "referenceCode": reference_code}, ["prompt", "referenceCode"])
         if missing:
             return jsonify({"error": ", ".join(missing)}), 400
@@ -270,12 +283,15 @@ def create_app(test_config=None):
         if existing is not None:
             return jsonify({"exercise": existing, "skipped": True}), 200
         try:
-            normalized = generate_complete_exercise(
-                generator,
-                prompt,
-                reference_code,
-                subject,
-                [],
+            normalized = apply_imported_title(
+                generate_complete_exercise(
+                    generator,
+                    prompt,
+                    reference_code,
+                    subject,
+                    [],
+                ),
+                title,
             )
             exercise_id = store.create_draft(normalized)
             exercise = store.approve_exercise(exercise_id)

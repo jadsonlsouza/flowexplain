@@ -18,7 +18,7 @@ describe('CsvImportView', () => {
 
     const wrapper = mount(CsvImportView, { props: { api } });
 
-    const csvContent = 'enunciado,codigo\nQuestao 1,print(1)\nQuestao 2,print(2)\nQuestao 3,print(3)';
+    const csvContent = 'nome,enunciado,codigo\nPrimeira,Questao 1,print(1)\nSegunda,Questao 2,print(2)\nTerceira,Questao 3,print(3)';
     const file = new File([csvContent], 'test.csv', { type: 'text/csv' });
     // In jsdom File.prototype.text may need a polyfill if not present
     if (!file.text) {
@@ -36,6 +36,7 @@ describe('CsvImportView', () => {
     await flushPromises();
 
     expect(api.importEvaluatorRow).toHaveBeenCalledTimes(3);
+    expect(api.importEvaluatorRow).toHaveBeenCalledWith(expect.objectContaining({ nome: 'Primeira' }));
 
     const cards = wrapper.findAll('.mini-card');
     expect(cards).toHaveLength(3);

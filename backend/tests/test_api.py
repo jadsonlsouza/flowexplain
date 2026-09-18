@@ -1914,6 +1914,51 @@ def test_evaluator_import_row_skips_an_existing_prompt_and_reference_code(tmp_pa
     assert len(generator.calls) == 1
 
 
+def test_evaluator_import_row_uses_the_supplied_name_as_the_exercise_title(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": RowFailureGenerator(),
+            "ASSISTANT": None,
+        }
+    )
+
+    response = app.test_client().post(
+        "/api/evaluator/import-row",
+        json={
+            "nome": "Dobro de um número",
+            "enunciado": "Leia um número e mostre seu dobro.",
+            "codigo": "print(int(input()) * 2)",
+            "assunto": "Entrada",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.get_json()["exercise"]["title"] == "Dobro de um número"
+
+
+def test_evaluator_csv_import_accepts_names_and_uses_them_as_titles(tmp_path):
+    app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "GENERATOR": RowFailureGenerator(),
+            "ASSISTANT": None,
+        }
+    )
+    source = "nome,enunciado,codigo,assunto\nDobro,Leia um número,print(2),Entrada\n"
+
+    response = app.test_client().post(
+        "/api/evaluator/imports",
+        data={"file": (io.BytesIO(source.encode("utf-8")), "questions.csv")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["rows"][0]["title"] == "Dobro"
+
+
 def test_evaluator_import_row_accepts_equivalent_mermaid_syntax(tmp_path):
     app = create_app(
         {
