@@ -49,7 +49,7 @@ progress.questions[0].reviewBlocks = [
   },
 ];
 
-function mountView() {
+function mountView(initialProgress = progress) {
   const api = {
     saveEvaluatorOpinion: vi.fn(async (sessionId, exerciseId, opinion) => ({
       review: { exerciseId, opinion, updatedAt: '2026-09-18T12:00:00Z' },
@@ -62,7 +62,7 @@ function mountView() {
     })),
   };
   const wrapper = mount(EvaluatorReviewView, {
-    props: { api, session: { id: 'session-1' }, initialProgress: progress },
+    props: { api, session: { id: 'session-1' }, initialProgress },
     global: { stubs: { MermaidChart: { template: '<div data-testid="mermaid-chart" />' } } },
   });
   return { wrapper, api };
@@ -75,6 +75,31 @@ function deferred() {
 }
 
 describe('EvaluatorReviewView', () => {
+  it('navigates directly between questions and marks completed questions green', async () => {
+    const multipleQuestions = JSON.parse(JSON.stringify(progress));
+    multipleQuestions.questions.push({
+      ...JSON.parse(JSON.stringify(progress.questions[0])),
+      id: 'question-2',
+      title: 'Calcular média',
+      completedAt: '2026-09-18T12:03:00Z',
+    });
+    const { wrapper } = mountView(multipleQuestions);
+
+    const first = wrapper.get('[data-testid="evaluator-question-nav-question-1"]');
+    const second = wrapper.get('[data-testid="evaluator-question-nav-question-2"]');
+    expect(first.classes()).toContain('is-current');
+    expect(second.classes()).toContain('is-completed');
+
+    await wrapper.get('[data-testid="general-review-opinion"]').setValue('Rascunho da primeira questão.');
+    await second.trigger('click');
+
+    expect(wrapper.text()).toContain('Calcular média');
+    expect(second.attributes('aria-current')).toBe('page');
+
+    await first.trigger('click');
+    expect(wrapper.get('[data-testid="general-review-opinion"]').element.value).toBe('Rascunho da primeira questão.');
+  });
+
   it('requires a general opinion before opening the block explanations', async () => {
     const { wrapper, api } = mountView();
 

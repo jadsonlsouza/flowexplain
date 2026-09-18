@@ -541,6 +541,14 @@ pre,
 
 .evaluator-access { width: min(560px, 100%); margin: 42px auto; }
 .evaluator-review { display: grid; grid-template-columns: minmax(360px, .9fr) minmax(460px, 1.1fr); gap: 18px; align-items: start; }
+.question-navigator { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 2px 0; }
+.question-navigator__label { color: #52647d; font-size: .9rem; font-weight: 700; white-space: nowrap; }
+.question-navigator__items { display: flex; flex: 1; gap: 8px; overflow-x: auto; padding: 2px; }
+.question-navigator__item { display: inline-grid; flex: 0 0 36px; width: 36px; height: 36px; place-items: center; border: 1px solid #cbd5e1; border-radius: 50%; background: #fff; color: #52647d; font-weight: 700; cursor: pointer; }
+.question-navigator__item:hover { border-color: #2563eb; color: #1d4ed8; }
+.question-navigator__item.is-current { border-color: #2563eb; background: #2563eb; color: #fff; box-shadow: 0 0 0 3px #dbeafe; }
+.question-navigator__item.is-completed { border-color: #16a34a; background: #dcfce7; color: #166534; }
+.question-navigator__item.is-completed.is-current { border-color: #15803d; background: #16a34a; color: #fff; box-shadow: 0 0 0 3px #bbf7d0; }
 .evaluator-assessment, .evaluator-flow-panel { min-width: 0; }
 .evaluator-flow-panel { position: sticky; top: 18px; }
 .compact-heading { gap: 4px; }

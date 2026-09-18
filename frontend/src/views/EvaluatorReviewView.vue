@@ -21,6 +21,7 @@ const pendingSaveCount = ref(0);
 const pendingBlockSaves = new Map();
 const failedBlockSaves = new Set();
 const lastQueuedPayloads = new Map();
+const opinionDrafts = ref({});
 
 const question = computed(() => progress.value.questions.find((item) => item.id === questionId.value));
 const blocks = computed(() => question.value?.reviewBlocks || question.value?.blocks || []);
@@ -65,10 +66,17 @@ function savedDecision(blockId) {
 function loadQuestionOverview() {
   phase.value = 'overview';
   blockIndex.value = 0;
-  opinion.value = question.value?.generalReview?.opinion || '';
+  opinion.value = opinionDrafts.value[questionId.value] ?? (question.value?.generalReview?.opinion || '');
   observation.value = '';
   decision.value = '';
   error.value = '';
+}
+
+function selectQuestion(nextQuestionId) {
+  if (!progress.value.questions.some((item) => item.id === nextQuestionId)) return;
+  opinionDrafts.value[questionId.value] = opinion.value;
+  questionId.value = nextQuestionId;
+  loadQuestionOverview();
 }
 
 function loadBlockReview() {
@@ -97,6 +105,7 @@ async function saveOpinion() {
     const data = await props.api.saveEvaluatorOpinion(props.session.id, question.value.id, opinion.value.trim());
     updateGeneralReview(data.review);
     opinion.value = data.review?.opinion || opinion.value.trim();
+    opinionDrafts.value[question.value.id] = opinion.value;
     saving.value = 'Salvo';
     return true;
   } catch (err) {
@@ -211,6 +220,24 @@ function previous() {
 
 <template>
   <section v-if="question" class="evaluator-review">
+    <nav class="question-navigator" aria-label="Navegação de questões">
+      <span class="question-navigator__label">Questões</span>
+      <div class="question-navigator__items">
+        <button
+          v-for="(item, index) in progress.questions"
+          :key="item.id"
+          :data-testid="`evaluator-question-nav-${item.id}`"
+          class="question-navigator__item"
+          :class="{ 'is-current': item.id === questionId, 'is-completed': Boolean(item.completedAt) }"
+          type="button"
+          :aria-current="item.id === questionId ? 'page' : undefined"
+          :aria-label="`Questão ${index + 1}: ${item.title}${item.completedAt ? ', concluída' : ''}`"
+          @click="selectQuestion(item.id)"
+        >
+          {{ index + 1 }}
+        </button>
+      </div>
+    </nav>
     <section class="panel stack evaluator-assessment">
       <div class="section-heading">
         <p class="eyebrow">Questão em avaliação</p>
