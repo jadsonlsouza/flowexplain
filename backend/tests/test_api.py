@@ -766,6 +766,10 @@ def test_catalog_lists_all_exercises_in_pages_and_filters_by_subject(client):
     assert first_page.get_json()["total"] == 21
     assert first_page.get_json()["totalPages"] == 2
     assert len(first_page.get_json()["exercises"]) == 20
+    assert {subject["name"] for subject in first_page.get_json()["subjects"]} == {
+        "Entrada",
+        "Repetição",
+    }
     assert len(second_page.get_json()["exercises"]) == 1
     assert [item["id"] for item in filtered.get_json()["exercises"]] == [entry["id"]]
 
@@ -2355,14 +2359,16 @@ def test_evaluator_autosaves_general_and_block_reviews(client):
 
     assert opinion.status_code == 200
     assert opinion.get_json()["review"]["opinion"] == "Clara, mas curta."
+    assert "progress" not in opinion.get_json()
     assert block.status_code == 200
     assert block.get_json()["review"]["isCorrect"] is True
-    assert block.get_json()["progress"]["questions"][0]["blockReviews"][0]["observation"] == (
-        "OK, sem ressalvas."
-    )
+    assert block.get_json()["review"]["observation"] == "OK, sem ressalvas."
+    assert "progress" not in block.get_json()
     assert invalid_block.status_code == 400
     assert completed.status_code == 200
-    assert completed.get_json()["progress"]["session"]["status"] == "completed"
+    assert completed.get_json()["completion"]["sessionStatus"] == "completed"
+    assert completed.get_json()["completion"]["nextQuestionId"] is None
+    assert "progress" not in completed.get_json()
 
 
 def test_evaluator_uses_two_block_decisions_and_requires_general_opinion_to_complete(client):

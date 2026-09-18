@@ -15,7 +15,6 @@ const page = ref(1);
 const total = ref(0);
 const totalPages = ref(1);
 const loading = ref(false);
-const loadingSubjects = ref(false);
 const deleting = ref(false);
 const error = ref('');
 let catalogRequestToken = 0;
@@ -37,17 +36,6 @@ function toggleAllExercises(checked) {
   selectedExerciseIds.value = checked ? exercises.value.map(({ id }) => id) : [];
 }
 
-async function loadSubjects() {
-  loadingSubjects.value = true;
-  try {
-    subjects.value = await props.api.listSubjects();
-  } catch (err) {
-    error.value = err.message || 'Não foi possível carregar os assuntos.';
-  } finally {
-    loadingSubjects.value = false;
-  }
-}
-
 async function loadExercises(nextPage = page.value) {
   const requestToken = catalogRequestToken + 1;
   catalogRequestToken = requestToken;
@@ -61,6 +49,7 @@ async function loadExercises(nextPage = page.value) {
     });
     if (requestToken !== catalogRequestToken) return;
     exercises.value = result.exercises || [];
+    subjects.value = result.subjects || subjects.value;
     page.value = result.page || nextPage;
     total.value = result.total || 0;
     totalPages.value = result.totalPages || 1;
@@ -104,7 +93,6 @@ function statusLabel(status) {
 }
 
 onMounted(() => {
-  loadSubjects();
   loadExercises();
 });
 </script>
@@ -116,8 +104,8 @@ onMounted(() => {
         <p class="eyebrow">Catálogo</p>
         <h2>Questões cadastradas</h2>
       </div>
-      <button class="button secondary" type="button" :disabled="loading || loadingSubjects" @click="loadExercises(1)">
-        {{ loading || loadingSubjects ? 'Atualizando...' : 'Atualizar' }}
+      <button class="button secondary" type="button" :disabled="loading" @click="loadExercises(1)">
+        {{ loading ? 'Atualizando...' : 'Atualizar' }}
       </button>
     </div>
 
@@ -126,7 +114,7 @@ onMounted(() => {
     <div class="catalog-toolbar">
       <label class="catalog-filter-label" for="catalog-subject-filter">
         Assunto
-        <select id="catalog-subject-filter" v-model="selectedSubjectId" data-testid="catalog-subject-filter" :disabled="loadingSubjects" @change="applySubjectFilter">
+        <select id="catalog-subject-filter" v-model="selectedSubjectId" data-testid="catalog-subject-filter" :disabled="loading" @change="applySubjectFilter">
           <option value="">Todos os assuntos</option>
           <option v-for="subject in subjects" :key="subject.id" :value="subject.id">
             {{ subject.name }} ({{ subject.exercise_count || 0 }})

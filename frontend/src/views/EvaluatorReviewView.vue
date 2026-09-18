@@ -17,6 +17,10 @@ const opinion = ref('');
 const decision = ref('');
 const saving = ref('');
 const error = ref('');
+const pendingSaveCount = ref(0);
+const pendingBlockSaves = new Map();
+const failedBlockSaves = new Set();
+const lastQueuedPayloads = new Map();
 
 const question = computed(() => progress.value.questions.find((item) => item.id === questionId.value));
 const blocks = computed(() => question.value?.reviewBlocks || question.value?.blocks || []);
@@ -24,7 +28,31 @@ const block = computed(() => blocks.value[blockIndex.value]);
 const saved = computed(() => Object.fromEntries((question.value?.blockReviews || []).map((item) => [item.blockId, item])));
 const isSaving = computed(() => saving.value === 'Salvando...');
 const canOpenBlocks = computed(() => Boolean(opinion.value.trim()) && !isSaving.value);
-const canAdvanceBlock = computed(() => Boolean(decision.value) && !isSaving.value);
+const canAdvanceBlock = computed(() => Boolean(decision.value));
+
+function updateGeneralReview(review) {
+  if (!question.value || !review) return;
+  question.value.generalReview = {
+    opinion: review.opinion,
+    updatedAt: review.updatedAt,
+  };
+}
+
+function updateBlockReview(review) {
+  if (!question.value || !review) return;
+  const reviews = question.value.blockReviews || [];
+  const nextReview = {
+    blockId: review.blockId,
+    decision: review.decision,
+    isCorrect: review.decision === 'correct',
+    observation: review.observation || '',
+    updatedAt: review.updatedAt,
+  };
+  const existingIndex = reviews.findIndex((item) => item.blockId === review.blockId);
+  question.value.blockReviews = existingIndex < 0
+    ? [...reviews, nextReview]
+    : reviews.map((item, index) => (index === existingIndex ? nextReview : item));
+}
 
 function savedDecision(blockId) {
   const savedReview = saved.value[blockId];
@@ -67,8 +95,8 @@ async function saveOpinion() {
   error.value = '';
   try {
     const data = await props.api.saveEvaluatorOpinion(props.session.id, question.value.id, opinion.value.trim());
-    progress.value = data.progress;
-    opinion.value = data.progress.questions.find((item) => item.id === question.value.id)?.generalReview?.opinion || opinion.value.trim();
+    updateGeneralReview(data.review);
+    opinion.value = data.review?.opinion || opinion.value.trim();
     saving.value = 'Salvo';
     return true;
   } catch (err) {
@@ -85,23 +113,53 @@ async function openBlockReviews() {
   }
 }
 
-async function saveDecision() {
+function queueDecisionSave() {
   if (!block.value || !decision.value) return;
+  const exerciseId = question.value.id;
+  const blockId = block.value.id;
+  const payload = { decision: decision.value, observation: observation.value };
+  const saveKey = `${exerciseId}:${blockId}`;
+  const payloadKey = JSON.stringify(payload);
+  if (lastQueuedPayloads.get(saveKey) === payloadKey) {
+    return pendingBlockSaves.get(blockId);
+  }
+  lastQueuedPayloads.set(saveKey, payloadKey);
+  updateBlockReview({ blockId, ...payload });
+  failedBlockSaves.delete(blockId);
+  const previousSave = pendingBlockSaves.get(blockId) || Promise.resolve();
+  pendingSaveCount.value += 1;
   saving.value = 'Salvando...';
   error.value = '';
-  try {
-    const data = await props.api.saveEvaluatorBlockReview(
+  const request = previousSave
+    .catch(() => undefined)
+    .then(() => props.api.saveEvaluatorBlockReview(
       props.session.id,
-      question.value.id,
-      block.value.id,
-      { decision: decision.value, observation: observation.value },
-    );
-    progress.value = data.progress;
-    saving.value = 'Salvo';
-  } catch (err) {
-    saving.value = '';
-    error.value = err.message || 'Não foi possível salvar esta avaliação.';
-  }
+      exerciseId,
+      blockId,
+      payload,
+    ))
+    .then((data) => {
+      if (lastQueuedPayloads.get(saveKey) === payloadKey) updateBlockReview(data.review);
+      failedBlockSaves.delete(blockId);
+      return data;
+    })
+    .catch((err) => {
+      failedBlockSaves.add(blockId);
+      if (lastQueuedPayloads.get(saveKey) === payloadKey) lastQueuedPayloads.delete(saveKey);
+      error.value = err.message || 'Não foi possível salvar esta avaliação.';
+      return null;
+    })
+    .finally(() => {
+      pendingSaveCount.value -= 1;
+      if (pendingBlockSaves.get(blockId) === request) pendingBlockSaves.delete(blockId);
+      saving.value = pendingSaveCount.value > 0 ? 'Salvando...' : 'Salvo';
+    });
+  pendingBlockSaves.set(blockId, request);
+  return request;
+}
+
+function saveDecision() {
+  queueDecisionSave();
 }
 
 async function next() {
@@ -109,6 +167,7 @@ async function next() {
     error.value = 'Selecione correto ou incorreto para continuar.';
     return;
   }
+  const pendingSave = queueDecisionSave();
   if (blockIndex.value < blocks.value.length - 1) {
     blockIndex.value += 1;
     loadBlockReview();
@@ -117,9 +176,21 @@ async function next() {
   saving.value = 'Salvando...';
   error.value = '';
   try {
+    if (pendingSave) await pendingSave;
+    await Promise.all([...pendingBlockSaves.values()]);
+    if (failedBlockSaves.size) {
+      saving.value = '';
+      error.value = 'Não foi possível salvar uma das avaliações. Tente novamente antes de concluir.';
+      return;
+    }
     const data = await props.api.completeEvaluatorQuestion(props.session.id, question.value.id);
-    progress.value = data.progress;
-    questionId.value = data.progress.nextQuestionId || '';
+    if (data.completion) {
+      question.value.completedAt = data.completion.completedAt;
+      questionId.value = data.completion.nextQuestionId || '';
+    } else {
+      progress.value = data.progress;
+      questionId.value = data.progress.nextQuestionId || '';
+    }
     saving.value = '';
     if (questionId.value) loadQuestionOverview();
   } catch (err) {

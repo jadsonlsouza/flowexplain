@@ -107,6 +107,11 @@ create table if not exists evaluator_block_reviews (
     updated_at text not null,
     primary key (session_id, exercise_id, block_id)
 );
+
+create index if not exists idx_exercises_catalog_updated
+    on exercises (updated_at desc, lower(title), id);
+create index if not exists idx_exercises_subject_updated
+    on exercises (subject_id, updated_at desc, lower(title), id);
 """
 
 
@@ -344,6 +349,15 @@ class ExerciseStore:
                 """,
                 [*parameters, per_page, (page - 1) * per_page],
             ).fetchall()
+            subject_rows = conn.execute(
+                """
+                select s.id, s.name, count(e.id) as exercise_count
+                  from subjects s
+                  join exercises e on e.subject_id = s.id
+                 group by s.id, s.name
+                 order by lower(s.name)
+                """
+            ).fetchall()
 
         total_pages = max(1, (total + per_page - 1) // per_page)
         return {
@@ -357,6 +371,7 @@ class ExerciseStore:
                 }
                 for row in rows
             ],
+            "subjects": [dict(row) for row in subject_rows],
             "page": page,
             "perPage": per_page,
             "total": total,
@@ -762,18 +777,35 @@ class ExerciseStore:
                 """,
                 (now, now, session_id, exercise_id),
             )
-
-        progress = self.get_evaluator_session_progress(session_id)
-        next_question_id = progress["firstUncompletedQuestionId"]
-        if next_question_id is None:
-            with self.connect() as conn:
+            next_question = conn.execute(
+                """
+                select entry.exercise_id
+                  from evaluator_batch_exercises entry
+                  join evaluator_sessions session on session.batch_id = entry.batch_id
+                  left join evaluator_reviews review
+                    on review.session_id = session.id
+                   and review.exercise_id = entry.exercise_id
+                 where session.id = ? and review.completed_at is null
+                 order by entry.sort_order
+                 limit 1
+                """,
+                (session_id,),
+            ).fetchone()
+            next_question_id = next_question["exercise_id"] if next_question else None
+            session_status = "active"
+            if next_question_id is None:
+                session_status = "completed"
                 conn.execute(
                     "update evaluator_sessions set status = 'completed', updated_at = ? where id = ?",
-                    (utc_now(), session_id),
+                    (now, session_id),
                 )
-            progress = self.get_evaluator_session_progress(session_id)
-        progress["nextQuestionId"] = next_question_id
-        return progress
+
+        return {
+            "exerciseId": exercise_id,
+            "completedAt": now,
+            "nextQuestionId": next_question_id,
+            "sessionStatus": session_status,
+        }
 
     def export_evaluator_batch(self, batch_id):
         with self.connect() as conn:

@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from flow_live.postgres_storage import PostgresExerciseStore
+from flow_live.postgres_storage import POSTGRES_SCHEMA, PostgresExerciseStore
 from flow_live.store_factory import create_store
 from flow_live.storage import ExerciseStore
 from test_storage import canonical_payload, create_approved_exercise, precise_blocks
@@ -55,6 +55,37 @@ def test_postgres_schema_initialization_enables_rls_and_revokes_data_api_roles()
             and "from pg_roles" in statement
             for statement in connection.statements
         )
+
+
+def test_postgres_store_uses_a_bounded_connection_pool(monkeypatch):
+    calls = []
+
+    class FakePool:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+        def connection(self):
+            return object()
+
+    monkeypatch.setattr("flow_live.postgres_storage.ConnectionPool", FakePool)
+    monkeypatch.setattr("flow_live.postgres_storage.psycopg", object())
+    monkeypatch.setattr(PostgresExerciseStore, "init_db", lambda self: None)
+
+    store = PostgresExerciseStore("postgresql://example")
+
+    assert calls == [{
+        "conninfo": "postgresql://example",
+        "min_size": 1,
+        "max_size": 5,
+        "kwargs": {"row_factory": store.row_factory},
+        "open": True,
+    }]
+    assert store.pool.connection() is not None
+
+
+def test_postgres_schema_indexes_catalog_order_and_subject_filter():
+    assert "idx_exercises_catalog_updated" in POSTGRES_SCHEMA
+    assert "idx_exercises_subject_updated" in POSTGRES_SCHEMA
 
 
 @pytest.fixture()

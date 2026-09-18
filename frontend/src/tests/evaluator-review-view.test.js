@@ -51,15 +51,27 @@ progress.questions[0].reviewBlocks = [
 
 function mountView() {
   const api = {
-    saveEvaluatorOpinion: vi.fn(async () => ({ progress })),
-    saveEvaluatorBlockReview: vi.fn(async () => ({ progress })),
-    completeEvaluatorQuestion: vi.fn(async () => ({ progress: { ...progress, nextQuestionId: null } })),
+    saveEvaluatorOpinion: vi.fn(async (sessionId, exerciseId, opinion) => ({
+      review: { exerciseId, opinion, updatedAt: '2026-09-18T12:00:00Z' },
+    })),
+    saveEvaluatorBlockReview: vi.fn(async (sessionId, exerciseId, blockId, payload) => ({
+      review: { exerciseId, blockId, ...payload, isCorrect: payload.decision === 'correct', updatedAt: '2026-09-18T12:00:00Z' },
+    })),
+    completeEvaluatorQuestion: vi.fn(async () => ({
+      completion: { exerciseId: 'question-1', completedAt: '2026-09-18T12:01:00Z', nextQuestionId: null, sessionStatus: 'completed' },
+    })),
   };
   const wrapper = mount(EvaluatorReviewView, {
     props: { api, session: { id: 'session-1' }, initialProgress: progress },
     global: { stubs: { MermaidChart: { template: '<div data-testid="mermaid-chart" />' } } },
   });
   return { wrapper, api };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
 }
 
 describe('EvaluatorReviewView', () => {
@@ -119,6 +131,24 @@ describe('EvaluatorReviewView', () => {
 
     expect(wrapper.get('[data-testid="block-purpose"]').text()).toContain('Comunica a resposta');
     expect(wrapper.get('[data-testid="block-code"]').text()).toContain('print(total)');
+  });
+
+  it('allows moving to the next block while the decision is still being persisted', async () => {
+    const pending = deferred();
+    const { wrapper, api } = mountView();
+    api.saveEvaluatorBlockReview.mockImplementationOnce(() => pending.promise);
+
+    await wrapper.get('[data-testid="general-review-opinion"]').setValue('O fluxo está completo.');
+    await wrapper.get('[data-testid="general-review-next"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('input[value="correct"]').setValue();
+
+    expect(wrapper.get('[data-testid="block-next"]').attributes('disabled')).toBeUndefined();
+    await wrapper.get('[data-testid="block-next"]').trigger('click');
+    expect(wrapper.get('[data-testid="block-review"]').text()).toContain('Exibir resultado');
+
+    pending.resolve({ review: { blockId: 'sum', decision: 'correct', isCorrect: true, observation: '' } });
+    await flushPromises();
   });
 
   it('includes the terminal explanation as the final reviewable step', async () => {

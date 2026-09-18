@@ -361,12 +361,11 @@ def create_app(test_config=None):
             review = store.save_evaluator_general_review(
                 session_id, exercise_id, payload.get("opinion")
             )
-            progress = store.get_evaluator_session_progress(session_id)
         except KeyError as exc:
             return jsonify({"error": str(exc).strip("'")}), 404
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        return jsonify({"review": review, "progress": progress})
+        return jsonify({"review": review})
 
     @app.put(
         "/api/evaluator/sessions/<session_id>/reviews/<exercise_id>/blocks/<block_id>"
@@ -388,22 +387,21 @@ def create_app(test_config=None):
                 decision,
                 payload["observation"],
             )
-            progress = store.get_evaluator_session_progress(session_id)
         except KeyError as exc:
             return jsonify({"error": str(exc).strip("'")}), 404
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        return jsonify({"review": review, "progress": progress})
+        return jsonify({"review": review})
 
     @app.post("/api/evaluator/sessions/<session_id>/reviews/<exercise_id>/complete")
     def complete_evaluator_review(session_id, exercise_id):
         try:
-            progress = store.complete_evaluator_question(session_id, exercise_id)
+            completion = store.complete_evaluator_question(session_id, exercise_id)
         except KeyError as exc:
             return jsonify({"error": str(exc).strip("'")}), 404
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 422
-        return jsonify({"progress": progress})
+        return jsonify({"completion": completion})
 
     def evaluator_csv_download(rows, filename):
         output = io.StringIO(newline="")

@@ -12,6 +12,11 @@ except ImportError:  # pragma: no cover - exercised only before dependencies are
     dict_row = None
     Jsonb = None
 
+try:
+    from psycopg_pool import ConnectionPool
+except ImportError:  # pragma: no cover - exercised only before dependencies are installed
+    ConnectionPool = None
+
 from .storage import (
     ExerciseStore,
     clean_evaluator_name,
@@ -118,6 +123,10 @@ create table if not exists evaluator_block_reviews (
     updated_at text not null,
     primary key (session_id, exercise_id, block_id)
 );
+create index if not exists idx_exercises_catalog_updated
+    on exercises (updated_at desc, lower(title), id);
+create index if not exists idx_exercises_subject_updated
+    on exercises (subject_id, updated_at desc, lower(title), id);
 """
 
 POSTGRES_TABLES = (
@@ -152,15 +161,16 @@ def _postgres_security_statement(table):
 class _PostgresConnection:
     """Adapter that keeps the established SQLite method contract reusable."""
 
-    def __init__(self, connection):
-        self._connection = connection
+    def __init__(self, connection_context):
+        self._connection_context = connection_context
+        self._connection = None
 
     def __enter__(self):
-        self._connection.__enter__()
+        self._connection = self._connection_context.__enter__()
         return self
 
     def __exit__(self, *args):
-        return self._connection.__exit__(*args)
+        return self._connection_context.__exit__(*args)
 
     def execute(self, query, params=None):
         return self._connection.execute(query.replace("?", "%s"), params)
@@ -174,13 +184,21 @@ class _PostgresConnection:
 
 class PostgresExerciseStore(ExerciseStore):
     def __init__(self, database_url):
-        if psycopg is None:
-            raise RuntimeError("psycopg is required for PostgreSQL storage.")
+        if psycopg is None or ConnectionPool is None:
+            raise RuntimeError("psycopg and psycopg-pool are required for PostgreSQL storage.")
         self.database_url = database_url
+        self.row_factory = dict_row
+        self.pool = ConnectionPool(
+            conninfo=database_url,
+            min_size=1,
+            max_size=5,
+            kwargs={"row_factory": self.row_factory},
+            open=True,
+        )
         self.init_db()
 
     def connect(self):
-        return _PostgresConnection(psycopg.connect(self.database_url, row_factory=dict_row))
+        return _PostgresConnection(self.pool.connection())
 
     def init_db(self):
         with self.connect() as connection:
