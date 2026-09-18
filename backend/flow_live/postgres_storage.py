@@ -202,6 +202,8 @@ class PostgresExerciseStore(ExerciseStore):
 
     def init_db(self):
         with self.connect() as connection:
+            # Gunicorn workers initialize together; serialize DDL to avoid catalog deadlocks.
+            connection.execute("select pg_advisory_xact_lock(73194721)")
             for statement in POSTGRES_SCHEMA.split(";"):
                 if statement.strip():
                     connection.execute(statement)

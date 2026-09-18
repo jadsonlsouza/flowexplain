@@ -47,6 +47,7 @@ def test_postgres_schema_initialization_enables_rls_and_revokes_data_api_roles()
 
     store.init_db()
 
+    assert connection.statements[0] == "select pg_advisory_xact_lock(73194721)"
     for table in ("subjects", "exercises", "flow_blocks", "evaluator_block_reviews"):
         assert f"alter table {table} enable row level security" in connection.statements
         assert any(
