@@ -463,23 +463,25 @@ class FakeChoice:
 
 
 class FakeResponse:
-    def __init__(self, content):
+    def __init__(self, content, usage=None):
         self.choices = [FakeChoice(content)]
+        self.usage = usage
 
 
 class FakeCompletions:
-    def __init__(self, content):
+    def __init__(self, content, usage=None):
         self.content = content
+        self.usage = usage
         self.calls = []
 
     def create(self, **kwargs):
         self.calls.append(kwargs)
-        return FakeResponse(self.content)
+        return FakeResponse(self.content, self.usage)
 
 
 class FakeClient:
-    def __init__(self, content):
-        self.chat = type("Chat", (), {"completions": FakeCompletions(content)})
+    def __init__(self, content, usage=None):
+        self.chat = type("Chat", (), {"completions": FakeCompletions(content, usage)})
 
 
 class FailingCompletions:
@@ -490,6 +492,37 @@ class FailingCompletions:
 class FailingClient:
     def __init__(self):
         self.chat = type("Chat", (), {"completions": FailingCompletions()})
+
+
+def test_staged_mermaid_generation_uses_cache_limit_schema_and_usage(caplog):
+    caplog.set_level("INFO", logger="flow_live.ai")
+    usage = type(
+        "Usage",
+        (),
+        {
+            "prompt_tokens": 1200,
+            "completion_tokens": 340,
+            "total_tokens": 1540,
+            "prompt_tokens_details": type("Details", (), {"cached_tokens": 768})(),
+        },
+    )()
+    client = FakeClient(json.dumps({"mermaid": "flowchart TD"}), usage=usage)
+    service = OpenAIAssistantService(api_key="test", model="gpt-4o", client=client)
+
+    assert service.generate_mermaid("Leia um número.", "print(input())", "Entrada") == {
+        "mermaid": "flowchart TD"
+    }
+
+    call = client.chat.completions.calls[0]
+    assert call["max_tokens"] == 1600
+    assert call["extra_body"] == {"prompt_cache_key": "flow-live:mermaid:v1"}
+    assert call["response_format"]["type"] == "json_schema"
+    assert call["response_format"]["json_schema"]["name"] == "mermaid_generation"
+    assert call["response_format"]["json_schema"]["strict"] is True
+    assert "stage=mermaid" in caplog.text
+    assert "input_tokens=1200" in caplog.text
+    assert "cached_tokens=768" in caplog.text
+    assert "print(input())" not in caplog.text
 
 
 def test_openai_service_parses_each_staged_generation_response_as_json():
@@ -555,11 +588,13 @@ def test_openai_service_parses_each_staged_generation_response_as_json():
 
         assert payload == expected_payload
         response_format = client.chat.completions.calls[0]["response_format"]
+        assert response_format["type"] == "json_schema"
         if method_name in {"generate_blocks", "generate_explanations"}:
-            assert response_format["type"] == "json_schema"
             assert response_format["json_schema"]["strict"] is True
-        else:
-            assert response_format == {"type": "json_object"}
+        assert client.chat.completions.calls[0]["extra_body"]["prompt_cache_key"].startswith(
+            "flow-live:"
+        )
+        assert client.chat.completions.calls[0]["max_tokens"] > 0
 
 
 @pytest.mark.parametrize("method_name", ["generate_blocks", "regenerate_rubrics"])
@@ -807,14 +842,13 @@ def test_openai_service_regenerates_rubrics_as_json():
     payload = service.regenerate_rubrics(exercise_fixture())
 
     assert payload["blocks"][0]["rubric"]["allOf"][0]["name"] == "input"
-    assert client.chat.completions.calls == [
-        {
-            "model": "gpt-4o",
-            "response_format": ai.RUBRIC_BLOCKS_RESPONSE_FORMAT,
-            "messages": build_rubric_upgrade_messages(exercise_fixture()),
-            "temperature": 0,
-        }
-    ]
+    call = client.chat.completions.calls[0]
+    assert call["model"] == "gpt-4o"
+    assert call["response_format"] == ai.RUBRIC_BLOCKS_RESPONSE_FORMAT
+    assert call["messages"] == build_rubric_upgrade_messages(exercise_fixture())
+    assert call["temperature"] == 0
+    assert call["max_tokens"] == 3600
+    assert call["extra_body"] == {"prompt_cache_key": "flow-live:blocks:v1"}
 
 
 def test_openai_service_generates_student_flow_as_json():
@@ -825,11 +859,10 @@ def test_openai_service_generates_student_flow_as_json():
     payload = service.generate_student_flow(exercise_fixture(), "print('aluno')")
 
     assert payload["mermaid"] == "flowchart TD"
-    assert client.chat.completions.calls == [
-        {
-            "model": "gpt-4o",
-            "response_format": {"type": "json_object"},
-            "messages": build_student_flow_messages(exercise_fixture(), "print('aluno')"),
-            "temperature": 0.2,
-        }
-    ]
+    call = client.chat.completions.calls[0]
+    assert call["model"] == "gpt-4o"
+    assert call["messages"] == build_student_flow_messages(exercise_fixture(), "print('aluno')")
+    assert call["temperature"] == 0.2
+    assert call["max_tokens"] == 1800
+    assert call["extra_body"] == {"prompt_cache_key": "flow-live:student_flow:v1"}
+    assert call["response_format"] == ai.STUDENT_FLOW_RESPONSE_FORMAT

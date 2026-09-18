@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 
 from .validation import (
@@ -19,6 +20,72 @@ class MissingAIConfiguration(RuntimeError):
 
 class BlockExplanationServiceError(RuntimeError):
     pass
+
+
+logger = logging.getLogger(__name__)
+
+
+MERMAID_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "mermaid_generation",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {"mermaid": {"type": "string"}},
+            "required": ["mermaid"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+STUDENT_FLOW_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "student_flow",
+        "strict": False,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "mermaid": {"type": "string"},
+                "nodes": {"type": "array"},
+                "edges": {"type": "array"},
+                "comparison": {"type": "object"},
+            },
+            "required": ["mermaid", "nodes", "edges", "comparison"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+NATURAL_LANGUAGE_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "natural_language_evaluation",
+        "strict": False,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "score": {"type": "integer", "minimum": 0, "maximum": 100},
+                "feedback": {"type": "string"},
+                "studentMermaid": {"type": "string"},
+                "nodes": {"type": "array"},
+                "comparison": {"type": "object"},
+            },
+            "required": ["score", "feedback", "studentMermaid", "nodes", "comparison"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+JSON_OUTPUT_LIMITS = {
+    "exercise": 3600,
+    "mermaid": 1600,
+    "blocks": 3600,
+    "explanations": 3200,
+    "student_flow": 1800,
+    "natural_language": 1600,
+}
 
 
 STRUCTURAL_RUBRIC_CONTRACT = """
@@ -922,6 +989,7 @@ class OpenAIAssistantService:
     def __init__(self, api_key=None, model=None, client=None):
         self.api_key = api_key if api_key is not None else os.getenv("OPENAI_API_KEY")
         self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o")
+        self.prompt_cache_key = os.getenv("OPENAI_PROMPT_CACHE_KEY", "flow-live")
         self._client = client
 
     @property
@@ -935,78 +1003,109 @@ class OpenAIAssistantService:
         self._client = OpenAI(api_key=self.api_key)
         return self._client
 
+    def _create_json_completion(
+        self, stage, messages, response_format, temperature, max_tokens=None
+    ):
+        response = self.client.chat.completions.create(
+            model=self.model,
+            response_format=response_format,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens or JSON_OUTPUT_LIMITS[stage],
+            extra_body={
+                "prompt_cache_key": f"{self.prompt_cache_key}:{stage}:v1",
+            },
+        )
+        self._log_usage(stage, response)
+        return json.loads(response.choices[0].message.content)
+
+    @staticmethod
+    def _usage_value(container, name):
+        if container is None:
+            return None
+        if isinstance(container, dict):
+            return container.get(name)
+        return getattr(container, name, None)
+
+    def _log_usage(self, stage, response):
+        usage = getattr(response, "usage", None)
+        details = self._usage_value(usage, "prompt_tokens_details")
+        logger.info(
+            "openai_usage stage=%s model=%s input_tokens=%s output_tokens=%s total_tokens=%s cached_tokens=%s",
+            stage,
+            self.model,
+            self._usage_value(usage, "prompt_tokens"),
+            self._usage_value(usage, "completion_tokens"),
+            self._usage_value(usage, "total_tokens"),
+            self._usage_value(details, "cached_tokens"),
+        )
+
     def generate_exercise(self, prompt, reference_code, subject, examples):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format={"type": "json_object"},
-            messages=build_exercise_generation_messages(prompt, reference_code, subject, examples),
+        return self._create_json_completion(
+            "exercise",
+            build_exercise_generation_messages(prompt, reference_code, subject, examples),
+            {"type": "json_object"},
             temperature=0,
         )
-        return json.loads(response.choices[0].message.content)
 
     def generate_mermaid(self, prompt, reference_code, subject):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format={"type": "json_object"},
-            messages=build_mermaid_generation_messages(prompt, reference_code, subject),
+        return self._create_json_completion(
+            "mermaid",
+            build_mermaid_generation_messages(prompt, reference_code, subject),
+            MERMAID_RESPONSE_FORMAT,
             temperature=0,
         )
-        return json.loads(response.choices[0].message.content)
 
     def generate_blocks(self, prompt, reference_code, subject, mermaid):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format=RUBRIC_BLOCKS_RESPONSE_FORMAT,
-            messages=build_block_generation_messages(prompt, reference_code, subject, mermaid),
+        return self._create_json_completion(
+            "blocks",
+            build_block_generation_messages(prompt, reference_code, subject, mermaid),
+            RUBRIC_BLOCKS_RESPONSE_FORMAT,
             temperature=0,
         )
-        return json.loads(response.choices[0].message.content)
 
     def repair_generated_mermaid(
         self, prompt, reference_code, subject, invalid_mermaid, validation_error
     ):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format={"type": "json_object"},
-            messages=build_mermaid_repair_messages(
+        return self._create_json_completion(
+            "mermaid",
+            build_mermaid_repair_messages(
                 prompt,
                 reference_code,
                 subject,
                 invalid_mermaid,
                 validation_error,
             ),
+            MERMAID_RESPONSE_FORMAT,
             temperature=0,
         )
-        return json.loads(response.choices[0].message.content)
 
     def generate_explanations(self, prompt, reference_code, mermaid, blocks):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format=build_explanation_response_format(blocks, reference_code),
-            messages=build_explanation_generation_messages(prompt, reference_code, mermaid, blocks),
+        return self._create_json_completion(
+            "explanations",
+            build_explanation_generation_messages(prompt, reference_code, mermaid, blocks),
+            build_explanation_response_format(blocks, reference_code),
             temperature=0,
         )
-        return json.loads(response.choices[0].message.content)
 
     def repair_generated_blocks(
         self, prompt, reference_code, subject, mermaid, invalid_blocks, validation_error
     ):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format={"type": "json_object"},
-            messages=build_block_repair_messages(
+        return self._create_json_completion(
+            "blocks",
+            build_block_repair_messages(
                 prompt,
                 reference_code,
                 subject,
@@ -1014,72 +1113,69 @@ class OpenAIAssistantService:
                 invalid_blocks,
                 validation_error,
             ),
+            RUBRIC_BLOCKS_RESPONSE_FORMAT,
             temperature=0,
         )
-        return json.loads(response.choices[0].message.content)
 
     def repair_generated_explanations(
         self, reference_code, mermaid, blocks, invalid_explanations, validation_error
     ):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format={"type": "json_object"},
-            messages=build_explanation_repair_messages(
+        return self._create_json_completion(
+            "explanations",
+            build_explanation_repair_messages(
                 reference_code,
                 mermaid,
                 blocks,
                 invalid_explanations,
                 validation_error,
             ),
+            build_explanation_response_format(blocks, reference_code),
             temperature=0,
         )
-        return json.loads(response.choices[0].message.content)
 
     def repair_generated_exercise(self, generated, validation_error):
-        response = self.client.chat.completions.create(
-            model=self.model, response_format={"type": "json_object"},
-            messages=build_exercise_repair_messages(generated, validation_error), temperature=0,
+        return self._create_json_completion(
+            "exercise",
+            build_exercise_repair_messages(generated, validation_error),
+            {"type": "json_object"},
+            temperature=0,
         )
-        return json.loads(response.choices[0].message.content)
 
     def regenerate_rubrics(self, exercise):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format=RUBRIC_BLOCKS_RESPONSE_FORMAT,
-            messages=build_rubric_upgrade_messages(exercise),
+        return self._create_json_completion(
+            "blocks",
+            build_rubric_upgrade_messages(exercise),
+            RUBRIC_BLOCKS_RESPONSE_FORMAT,
             temperature=0,
         )
-        return json.loads(response.choices[0].message.content)
 
     def repair_rubrics(self, exercise, invalid_blocks, validation_error):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format={"type": "json_object"},
-            messages=build_rubric_repair_messages(
+        return self._create_json_completion(
+            "blocks",
+            build_rubric_repair_messages(
                 exercise,
                 invalid_blocks,
                 validation_error,
             ),
+            RUBRIC_BLOCKS_RESPONSE_FORMAT,
             temperature=0,
         )
-        return json.loads(response.choices[0].message.content)
 
     def revise_rubrics(self, exercise, candidate_blocks, failures):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format={"type": "json_object"},
-            messages=build_rubric_revision_messages(exercise, candidate_blocks, failures),
+        return self._create_json_completion(
+            "blocks",
+            build_rubric_revision_messages(exercise, candidate_blocks, failures),
+            RUBRIC_BLOCKS_RESPONSE_FORMAT,
             temperature=0,
         )
-        return json.loads(response.choices[0].message.content)
 
     def create_hint(self, exercise, student_code, pending_blocks):
         if not self.api_key and self._client is None:
@@ -1090,6 +1186,7 @@ class OpenAIAssistantService:
             temperature=0.4,
             max_tokens=220,
         )
+        self._log_usage("hint", response)
         return response.choices[0].message.content.strip()
 
     def create_block_explanation(self, exercise, block, student_code, block_state):
@@ -1111,6 +1208,7 @@ class OpenAIAssistantService:
             raise BlockExplanationServiceError(
                 "A IA não pôde explicar este bloco agora."
             ) from exc
+        self._log_usage("block_explanation", response)
         return response.choices[0].message.content.strip()
 
     def create_final_review(self, exercise, student_code, run_result):
@@ -1122,26 +1220,25 @@ class OpenAIAssistantService:
             temperature=0.2,
             max_tokens=700,
         )
+        self._log_usage("final_review", response)
         return response.choices[0].message.content.strip()
 
     def generate_student_flow(self, exercise, student_code):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format={"type": "json_object"},
-            messages=build_student_flow_messages(exercise, student_code),
+        return self._create_json_completion(
+            "student_flow",
+            build_student_flow_messages(exercise, student_code),
+            STUDENT_FLOW_RESPONSE_FORMAT,
             temperature=0.2,
         )
-        return json.loads(response.choices[0].message.content)
 
     def evaluate_natural_language(self, exercise, answer):
         if not self.api_key and self._client is None:
             raise MissingAIConfiguration("OPENAI_API_KEY is not configured.")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            response_format={"type": "json_object"},
-            messages=build_natural_language_evaluation_messages(exercise, answer),
+        return self._create_json_completion(
+            "natural_language",
+            build_natural_language_evaluation_messages(exercise, answer),
+            NATURAL_LANGUAGE_RESPONSE_FORMAT,
             temperature=0.2,
         )
-        return json.loads(response.choices[0].message.content)
