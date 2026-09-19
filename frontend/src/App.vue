@@ -7,6 +7,9 @@ import CsvImportView from './views/CsvImportView.vue';
 import EvaluatorCampaignView from './views/EvaluatorCampaignView.vue';
 import EvaluatorAccessView from './views/EvaluatorAccessView.vue';
 import EvaluatorReviewView from './views/EvaluatorReviewView.vue';
+import AuthoringStudyCampaignView from './views/AuthoringStudyCampaignView.vue';
+import AuthoringStudyResultsView from './views/AuthoringStudyResultsView.vue';
+import AuthoringStudyReviewView from './views/AuthoringStudyReviewView.vue';
 import PracticeView from './views/PracticeView.vue';
 import ReviewDraftView from './views/ReviewDraftView.vue';
 
@@ -20,6 +23,12 @@ const evaluatorSession = ref(null);
 const evaluatorProgress = ref(null);
 const isEvaluatorPublic = ref(false);
 const EVALUATOR_PUBLIC_HASH = '#/avaliar';
+const AUTHORING_ADMIN_KEY_STORAGE = 'authoring-study-admin-key';
+const authoringAdminKey = ref(sessionStorage.getItem(AUTHORING_ADMIN_KEY_STORAGE) || '');
+const selectedAuthoringStudyId = ref('');
+const selectedAuthoringSubmissionId = ref('');
+
+api.setAuthoringAdminKey?.(authoringAdminKey.value);
 
 function syncRouteFromHash() {
   const evaluatorRoute = window.location.hash === EVALUATOR_PUBLIC_HASH;
@@ -50,6 +59,25 @@ function showCsvImport() {
 
 function showEvaluatorCampaigns() {
   currentView.value = 'evaluator-campaigns';
+}
+
+function showAuthoringStudies() {
+  currentView.value = 'authoring-campaigns';
+}
+
+function updateAuthoringAdminKey(key) {
+  authoringAdminKey.value = key;
+  api.setAuthoringAdminKey?.(key);
+}
+
+function openAuthoringResults(studyId) {
+  selectedAuthoringStudyId.value = studyId;
+  currentView.value = 'authoring-results';
+}
+
+function openAuthoringReview(submissionId) {
+  selectedAuthoringSubmissionId.value = submissionId;
+  currentView.value = 'authoring-review';
 }
 
 function showEvaluatorAccess() {
@@ -133,6 +161,9 @@ onBeforeUnmount(() => {
         <button class="nav-button" type="button" data-testid="nav-evaluator-campaigns" @click="showEvaluatorCampaigns">
           Avaliações
         </button>
+        <button class="nav-button" type="button" data-testid="nav-authoring-studies" @click="showAuthoringStudies">
+          Estudos de autoria
+        </button>
         <a class="nav-button" :href="EVALUATOR_PUBLIC_HASH">Acessar avaliação</a>
       </nav>
     </header>
@@ -161,6 +192,26 @@ onBeforeUnmount(() => {
     <EvaluatorCampaignView
       v-else-if="currentView === 'evaluator-campaigns'"
       :api="api"
+    />
+    <AuthoringStudyCampaignView
+      v-else-if="currentView === 'authoring-campaigns'"
+      :api="api"
+      :admin-key="authoringAdminKey"
+      @update:admin-key="updateAuthoringAdminKey"
+      @open-results="openAuthoringResults"
+    />
+    <AuthoringStudyResultsView
+      v-else-if="currentView === 'authoring-results' && selectedAuthoringStudyId"
+      :api="api"
+      :study-id="selectedAuthoringStudyId"
+      @back="showAuthoringStudies"
+      @open-review="openAuthoringReview"
+    />
+    <AuthoringStudyReviewView
+      v-else-if="currentView === 'authoring-review' && selectedAuthoringSubmissionId"
+      :api="api"
+      :submission-id="selectedAuthoringSubmissionId"
+      @back="currentView = 'authoring-results'"
     />
     <EvaluatorAccessView v-else-if="currentView === 'evaluator-access'" :api="api" @opened="openEvaluatorSession" />
     <EvaluatorReviewView v-else-if="currentView === 'evaluator-review' && evaluatorSession && evaluatorProgress" :api="api" :session="evaluatorSession" :initial-progress="evaluatorProgress" />
