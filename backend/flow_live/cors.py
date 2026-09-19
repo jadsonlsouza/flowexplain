@@ -34,5 +34,9 @@ def configure_cors(app, origins: tuple[str, ...]) -> None:
         app,
         resources={r"/api/*": {"origins": list(origins)}},
         methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type"],
+        allow_headers=[
+            "Content-Type",
+            "X-Authoring-Admin-Key",
+            "X-Authoring-Access-Code",
+        ],
     )

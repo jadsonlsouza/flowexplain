@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import os
+from functools import wraps
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_file
@@ -136,6 +137,7 @@ def create_app(test_config=None):
         DATABASE_URL=os.getenv("DATABASE_URL"),
         ALLOWED_ORIGINS=os.getenv("ALLOWED_ORIGINS", "http://localhost:5173"),
         PUBLIC_BASE_URL=os.getenv("PUBLIC_BASE_URL", "http://localhost:5173"),
+        AUTHORING_ADMIN_KEY=os.getenv("AUTHORING_ADMIN_KEY"),
         FLASK_ENV=os.getenv("FLASK_ENV", "development"),
         GENERATOR=None,
         ASSISTANT=None,
@@ -156,6 +158,8 @@ def create_app(test_config=None):
         raise RuntimeError("ALLOWED_ORIGINS cannot contain a wildcard in production.")
     if production and any(not is_valid_http_origin(origin) for origin in origins):
         raise RuntimeError("ALLOWED_ORIGINS must contain valid HTTP(S) origins in production.")
+    if production and not clean(app.config.get("AUTHORING_ADMIN_KEY")):
+        raise RuntimeError("AUTHORING_ADMIN_KEY is required in production.")
 
     configure_cors(app, origins)
     store = create_store(app.config.get("DATABASE_URL"), app.config["DATABASE_PATH"])
@@ -192,8 +196,6 @@ def create_app(test_config=None):
             return jsonify({"error": str(exc)}), 422
         except GeneratedPayloadError as exc:
             return jsonify({"error": str(exc)}), 422
-        except Exception as exc:
-            return jsonify({"error": f"Erro de comunicação com a IA: {str(exc)}"}), 502
         return jsonify({"exercise": store.get_exercise(exercise_id)}), 201
 
     @app.post("/api/evaluator/imports")
@@ -313,9 +315,36 @@ def create_app(test_config=None):
             return None
         return payload
 
+    def authoring_admin_required(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            expected_key = clean(app.config.get("AUTHORING_ADMIN_KEY"))
+            provided_key = clean(request.headers.get("X-Authoring-Admin-Key"))
+            if not provided_key:
+                return jsonify({"error": "Authoring administrator key is required."}), 401
+            if not expected_key or provided_key != expected_key:
+                return jsonify({"error": "Authoring administrator key is invalid."}), 403
+            return view(*args, **kwargs)
+        return wrapped
+
+    def require_authoring_session_access(session_id):
+        access_code = clean(request.headers.get("X-Authoring-Access-Code")).upper()
+        if not access_code:
+            return None, (jsonify({"error": "Authoring access code is required."}), 401)
+        try:
+            store.verify_authoring_study_session_access(session_id, access_code)
+        except KeyError as exc:
+            return None, (jsonify({"error": str(exc).strip("'")}), 404)
+        except PermissionError:
+            return None, (jsonify({"error": "Authoring access code is invalid for this session."}), 403)
+        return access_code, None
+
     def authoring_value_error_response(exc):
         message = str(exc)
-        status = 409 if "already completed" in message or "must be started" in message else 400
+        status = 409 if any(
+            condition in message
+            for condition in ("already completed", "must be started", "must be completed")
+        ) else 400
         return jsonify({"error": message}), status
 
     def authoring_csv_download(rows, filename):
@@ -333,14 +362,17 @@ def create_app(test_config=None):
         return send_file(data, mimetype="text/csv", as_attachment=True, download_name=filename)
 
     @app.get("/api/authoring-studies/exercises")
+    @authoring_admin_required
     def list_authoring_study_exercises():
         return jsonify({"exercises": store.list_authoring_study_exercises()})
 
     @app.get("/api/authoring-studies")
+    @authoring_admin_required
     def list_authoring_studies():
         return jsonify({"studies": store.list_authoring_studies()})
 
     @app.post("/api/authoring-studies")
+    @authoring_admin_required
     def create_authoring_study():
         payload = authoring_json_payload()
         if payload is None:
@@ -349,11 +381,14 @@ def create_app(test_config=None):
             created = store.create_authoring_study(payload.get("name"), payload.get("exerciseIds"))
         except KeyError as exc:
             return jsonify({"error": str(exc).strip("'")}), 404
+        except PermissionError as exc:
+            return jsonify({"error": str(exc)}), 409
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(created), 201
 
     @app.post("/api/authoring-studies/random")
+    @authoring_admin_required
     def create_random_authoring_study():
         payload = authoring_json_payload()
         if payload is None:
@@ -367,6 +402,7 @@ def create_app(test_config=None):
         return jsonify(created), 201
 
     @app.delete("/api/authoring-studies/<study_id>")
+    @authoring_admin_required
     def delete_authoring_study(study_id):
         try:
             deleted = store.delete_authoring_study(study_id)
@@ -375,6 +411,7 @@ def create_app(test_config=None):
         return jsonify({"deletedStudyId": deleted["id"]})
 
     @app.get("/api/authoring-studies/<study_id>/results")
+    @authoring_admin_required
     def list_authoring_study_results(study_id):
         try:
             results = store.list_authoring_study_results(study_id)
@@ -383,6 +420,7 @@ def create_app(test_config=None):
         return jsonify({"results": results})
 
     @app.get("/api/authoring-studies/submissions/<submission_id>")
+    @authoring_admin_required
     def get_authoring_submission_for_review(submission_id):
         try:
             submission = store.get_authoring_submission_for_review(submission_id)
@@ -391,6 +429,7 @@ def create_app(test_config=None):
         return jsonify({"submission": submission})
 
     @app.put("/api/authoring-studies/submissions/<submission_id>/review")
+    @authoring_admin_required
     def save_authoring_submission_review(submission_id):
         payload = authoring_json_payload()
         if payload is None:
@@ -404,14 +443,16 @@ def create_app(test_config=None):
         except KeyError as exc:
             return jsonify({"error": str(exc).strip("'")}), 404
         except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
+            return authoring_value_error_response(exc)
         return jsonify({"review": review})
 
     @app.get("/api/authoring-studies/export")
+    @authoring_admin_required
     def export_all_authoring_studies():
         return authoring_csv_download(store.export_authoring_study(), "estudos-de-autoria.csv")
 
     @app.get("/api/authoring-studies/<study_id>/export")
+    @authoring_admin_required
     def export_authoring_study(study_id):
         try:
             rows = store.export_authoring_study(study_id)
@@ -431,12 +472,17 @@ def create_app(test_config=None):
             progress = store.get_authoring_study_session_progress(session["id"])
         except KeyError as exc:
             return jsonify({"error": str(exc).strip("'")}), 404
+        except PermissionError as exc:
+            return jsonify({"error": str(exc)}), 409
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify({"session": session, "progress": progress})
 
     @app.get("/api/authoring-studies/sessions/<session_id>")
     def get_authoring_study_session(session_id):
+        _, error = require_authoring_session_access(session_id)
+        if error is not None:
+            return error
         try:
             progress = store.get_authoring_study_session_progress(session_id)
         except KeyError as exc:
@@ -445,6 +491,9 @@ def create_app(test_config=None):
 
     @app.post("/api/authoring-studies/sessions/<session_id>/questions/<study_exercise_id>/start")
     def start_authoring_study_submission(session_id, study_exercise_id):
+        _, error = require_authoring_session_access(session_id)
+        if error is not None:
+            return error
         try:
             submission = store.start_authoring_submission(session_id, study_exercise_id)
         except KeyError as exc:
@@ -455,6 +504,9 @@ def create_app(test_config=None):
 
     @app.put("/api/authoring-studies/sessions/<session_id>/questions/<study_exercise_id>/draft")
     def save_authoring_study_submission_draft(session_id, study_exercise_id):
+        _, error = require_authoring_session_access(session_id)
+        if error is not None:
+            return error
         payload = authoring_json_payload()
         if payload is None or not isinstance(payload.get("graph"), dict):
             return jsonify({"error": "graph must be an object."}), 400
@@ -468,6 +520,9 @@ def create_app(test_config=None):
 
     @app.post("/api/authoring-studies/sessions/<session_id>/questions/<study_exercise_id>/complete")
     def complete_authoring_study_submission(session_id, study_exercise_id):
+        _, error = require_authoring_session_access(session_id)
+        if error is not None:
+            return error
         payload = authoring_json_payload()
         if payload is None or not isinstance(payload.get("graph"), dict):
             return jsonify({"error": "graph must be an object."}), 400

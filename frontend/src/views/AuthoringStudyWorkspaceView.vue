@@ -41,6 +41,30 @@ function copyGraph(value) {
   };
 }
 
+function draftStorageKey(questionId) {
+  return `authoring-study-draft:${props.session.id}:${questionId}`;
+}
+
+function localDraft(questionId) {
+  if (!questionId) return null;
+  try {
+    const stored = window.sessionStorage.getItem(draftStorageKey(questionId));
+    const parsed = stored ? JSON.parse(stored) : null;
+    return Array.isArray(parsed?.nodes) && Array.isArray(parsed?.edges) ? copyGraph(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistLocalDraft(questionId, nextGraph) {
+  if (!questionId) return;
+  window.sessionStorage.setItem(draftStorageKey(questionId), JSON.stringify(copyGraph(nextGraph)));
+}
+
+function clearLocalDraft(questionId) {
+  if (questionId) window.sessionStorage.removeItem(draftStorageKey(questionId));
+}
+
 function copyProgress(value) {
   return {
     session: value?.session ? {
@@ -85,7 +109,12 @@ function currentQuestion() {
 }
 
 function graphForQuestion(nextQuestion) {
-  return copyGraph(unsavedDrafts.get(nextQuestion?.id) || nextQuestion?.submission?.graph || emptyGraph());
+  return copyGraph(
+    unsavedDrafts.get(nextQuestion?.id)
+      || localDraft(nextQuestion?.id)
+      || nextQuestion?.submission?.graph
+      || emptyGraph(),
+  );
 }
 
 function secondsSince(startedAt, currentTime) {
@@ -135,6 +164,7 @@ function scheduleDraft(nextGraph) {
   graph.value = copyGraph(nextGraph);
   unsavedDrafts.set(question.value.id, copyGraph(nextGraph));
   pendingDrafts.set(question.value.id, copyGraph(nextGraph));
+  persistLocalDraft(question.value.id, nextGraph);
   error.value = '';
   if (draftTimer) window.clearTimeout(draftTimer);
   draftTimer = window.setTimeout(() => {
@@ -159,6 +189,7 @@ async function flushDrafts() {
     .then((nextSubmission) => {
       updateSubmission(questionId, nextSubmission);
       unsavedDrafts.delete(questionId);
+      clearLocalDraft(questionId);
     })
     .catch((err) => {
       unsavedDrafts.set(questionId, copyGraph(graphToSave));
@@ -194,6 +225,7 @@ async function completeQuestion() {
     updateSubmission(question.value.id, nextSubmission);
     unsavedDrafts.delete(question.value.id);
     pendingDrafts.delete(question.value.id);
+    clearLocalDraft(question.value.id);
     graph.value = copyGraph(nextSubmission.graph);
   } catch (err) {
     error.value = err.message || 'Não foi possível finalizar o fluxograma.';

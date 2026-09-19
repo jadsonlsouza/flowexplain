@@ -105,6 +105,7 @@ def test_postgres_schema_includes_isolated_authoring_study_tables_and_indexes():
         assert f"create table if not exists {table}" in POSTGRES_SCHEMA
     assert "idx_authoring_batches_access_code" in POSTGRES_SCHEMA
     assert "idx_authoring_sessions_batch_professor" in POSTGRES_SCHEMA
+    assert "idx_authoring_sessions_one_professor" in POSTGRES_SCHEMA
     assert "idx_authoring_submissions_session_exercise" in POSTGRES_SCHEMA
 
 

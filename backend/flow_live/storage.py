@@ -191,6 +191,8 @@ create index if not exists idx_authoring_batches_access_code
     on authoring_study_batches (access_code);
 create index if not exists idx_authoring_sessions_batch_professor
     on authoring_study_sessions (batch_id, professor_name_normalized);
+create unique index if not exists idx_authoring_sessions_one_professor
+    on authoring_study_sessions (batch_id);
 create index if not exists idx_authoring_submissions_session_exercise
     on authoring_study_submissions (session_id, study_exercise_id);
 """
@@ -570,11 +572,17 @@ class ExerciseStore:
             rows = conn.execute(
                 """
                 select e.id, e.title, e.prompt, s.name as subject_name
-                  from exercises e
+                 from exercises e
                   join subjects s on s.id = e.subject_id
                  where e.status = 'approved'
                    and trim(e.reference_code) <> ''
                    and trim(e.mermaid) <> ''
+                   and e.terminal_explanation_json is not null
+                   and exists (select 1 from flow_blocks b where b.exercise_id = e.id)
+                   and not exists (
+                       select 1 from flow_blocks b
+                        where b.exercise_id = e.id and b.explanation_json is null
+                   )
                  order by lower(e.title), e.id
                 """
             ).fetchall()
@@ -614,6 +622,12 @@ class ExerciseStore:
                     """
                     select id from exercises
                      where status = 'approved' and trim(reference_code) <> '' and trim(mermaid) <> ''
+                       and terminal_explanation_json is not null
+                       and exists (select 1 from flow_blocks b where b.exercise_id = exercises.id)
+                       and not exists (
+                           select 1 from flow_blocks b
+                            where b.exercise_id = exercises.id and b.explanation_json is null
+                       )
                      order by id
                     """
                 ).fetchall()
@@ -671,30 +685,64 @@ class ExerciseStore:
         cleaned_code = str(access_code or "").strip().upper()
         cleaned_name = clean_evaluator_name(professor_name, "Professor name")
         normalized_name = cleaned_name.casefold()
+        for attempt in range(2):
+            try:
+                with self.connect() as conn:
+                    with self._authoring_transaction(conn):
+                        batch = conn.execute(
+                            "select id, study_id from authoring_study_batches where access_code = ?", (cleaned_code,)
+                        ).fetchone()
+                        if batch is None:
+                            raise KeyError("Authoring study batch not found.")
+                        session = conn.execute(
+                            """select s.id, s.batch_id, b.study_id, s.professor_name, s.created_at, s.updated_at
+                                 from authoring_study_sessions s
+                                 join authoring_study_batches b on b.id = s.batch_id
+                                where s.batch_id = ? and s.professor_name_normalized = ?""",
+                            (batch["id"], normalized_name),
+                        ).fetchone()
+                        if session is None:
+                            existing_session = conn.execute(
+                                "select 1 from authoring_study_sessions where batch_id = ? limit 1",
+                                (batch["id"],),
+                            ).fetchone()
+                            if existing_session is not None:
+                                raise PermissionError("Authoring study batch is already associated with another professor.")
+                            now = utc_now()
+                            session_id = uuid4().hex
+                            conn.execute(
+                                """insert into authoring_study_sessions
+                                   (id, batch_id, professor_name, professor_name_normalized, created_at, updated_at)
+                                   values (?, ?, ?, ?, ?, ?)""",
+                                (session_id, batch["id"], cleaned_name, normalized_name, now, now),
+                            )
+                            return {"id": session_id, "batchId": batch["id"], "studyId": batch["study_id"], "professorName": cleaned_name}
+                        return serialize_authoring_session(session)
+            except Exception as exc:
+                if attempt == 0 and is_authoring_session_unique_constraint(exc):
+                    continue
+                raise
+
+        raise RuntimeError("Authoring study session retry unexpectedly exhausted.")
+
+    def verify_authoring_study_session_access(self, session_id, access_code):
+        cleaned_code = str(access_code or "").strip().upper()
         with self.connect() as conn:
-            with self._authoring_transaction(conn):
-                batch = conn.execute(
-                    "select id, study_id from authoring_study_batches where access_code = ?", (cleaned_code,)
-                ).fetchone()
-                if batch is None:
-                    raise KeyError("Authoring study batch not found.")
-                session = conn.execute(
-                    """select id, batch_id, professor_name, created_at, updated_at
-                         from authoring_study_sessions
-                        where batch_id = ? and professor_name_normalized = ?""",
-                    (batch["id"], normalized_name),
-                ).fetchone()
-                if session is None:
-                    now = utc_now()
-                    session_id = uuid4().hex
-                    conn.execute(
-                        """insert into authoring_study_sessions
-                           (id, batch_id, professor_name, professor_name_normalized, created_at, updated_at)
-                           values (?, ?, ?, ?, ?, ?)""",
-                        (session_id, batch["id"], cleaned_name, normalized_name, now, now),
-                    )
-                    return {"id": session_id, "batchId": batch["id"], "studyId": batch["study_id"], "professorName": cleaned_name}
-        return serialize_authoring_session(session)
+            session = conn.execute(
+                """select s.id
+                     from authoring_study_sessions s
+                     join authoring_study_batches b on b.id = s.batch_id
+                    where s.id = ? and b.access_code = ?""",
+                (session_id, cleaned_code),
+            ).fetchone()
+            if session is not None:
+                return True
+            exists = conn.execute(
+                "select 1 from authoring_study_sessions where id = ?", (session_id,)
+            ).fetchone()
+        if exists is None:
+            raise KeyError("Authoring study session not found.")
+        raise PermissionError("Authoring study session access denied.")
 
     def get_authoring_study_session_progress(self, session_id):
         with self.connect() as conn:
@@ -785,7 +833,7 @@ class ExerciseStore:
                 )
                 conn.execute("update authoring_study_sessions set updated_at = ? where id = ?", (now, session_id))
                 saved = conn.execute("select * from authoring_study_submissions where id = ?", (submission["id"],)).fetchone()
-        return {**serialize_authoring_submission_public(saved), "mermaid": mermaid, "metrics": metrics}
+        return {**serialize_authoring_submission_public(saved), "mermaid": mermaid}
 
     def list_authoring_study_results(self, study_id):
         with self.connect() as conn:
@@ -837,9 +885,13 @@ class ExerciseStore:
         now = utc_now()
         with self.connect() as conn:
             with self._authoring_transaction(conn):
-                exists = conn.execute("select 1 from authoring_study_submissions where id = ?", (submission_id,)).fetchone()
+                exists = conn.execute(
+                    "select status from authoring_study_submissions where id = ?", (submission_id,)
+                ).fetchone()
                 if exists is None:
                     raise KeyError("Authoring submission not found.")
+                if exists["status"] != "completed":
+                    raise ValueError("Authoring submission must be completed before review.")
                 conn.execute(
                     """insert into authoring_study_reviews (id, submission_id, decision, comment, reviewed_at)
                        values (?, ?, ?, ?, ?)
@@ -879,7 +931,13 @@ class ExerciseStore:
         for exercise_id in exercise_ids:
             row = conn.execute(
                 """select id, title, prompt, reference_code, mermaid from exercises
-                     where id = ? and status = 'approved' and trim(reference_code) <> '' and trim(mermaid) <> ''""",
+                     where id = ? and status = 'approved' and trim(reference_code) <> '' and trim(mermaid) <> ''
+                       and terminal_explanation_json is not null
+                       and exists (select 1 from flow_blocks b where b.exercise_id = exercises.id)
+                       and not exists (
+                           select 1 from flow_blocks b
+                            where b.exercise_id = exercises.id and b.explanation_json is null
+                       )""",
                 (exercise_id,),
             ).fetchone()
             if row is None:
@@ -1665,6 +1723,7 @@ def serialize_authoring_session(row):
     return {
         "id": row["id"],
         "batchId": row["batch_id"],
+        "studyId": row["study_id"],
         "professorName": row["professor_name"],
     }
 
@@ -1701,7 +1760,10 @@ def serialize_authoring_submission_review(row):
 
 def get_authoring_session(conn, session_id):
     session = conn.execute(
-        "select id, batch_id, professor_name, created_at, updated_at from authoring_study_sessions where id = ?",
+        """select s.id, s.batch_id, b.study_id, s.professor_name, s.created_at, s.updated_at
+             from authoring_study_sessions s
+             join authoring_study_batches b on b.id = s.batch_id
+            where s.id = ?""",
         (session_id,),
     ).fetchone()
     if session is None:
@@ -1852,3 +1914,10 @@ def infer_block_from_label(node_id, label, index):
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def is_authoring_session_unique_constraint(error):
+    """True only for the batch-exclusive session constraint across supported DBs."""
+    if getattr(error, "sqlstate", None) == "23505":
+        return True
+    return isinstance(error, sqlite3.IntegrityError) and "authoring_study_sessions.batch_id" in str(error)
