@@ -3,6 +3,7 @@ export class ApiClient {
   constructor(baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000') {
     this.baseUrl = baseUrl.replace(/\/$/, '');
     this.authoringAdminKey = '';
+    this.authoringStudyAccessCode = '';
   }
 
   setAuthoringAdminKey(key) {
@@ -21,6 +22,28 @@ export class ApiClient {
       ...options,
       headers: {
         ...this.authoringAdminHeaders(),
+        ...(options.headers || {}),
+      },
+    });
+  }
+
+  setAuthoringStudyAccessCode(accessCode) {
+    this.authoringStudyAccessCode = String(accessCode || '').trim().toUpperCase();
+  }
+
+  authoringStudyHeaders(accessCode = this.authoringStudyAccessCode) {
+    const normalizedAccessCode = String(accessCode || '').trim().toUpperCase();
+    if (!normalizedAccessCode) {
+      throw new Error('Informe o código de acesso ao estudo.');
+    }
+    return { 'X-Authoring-Access-Code': normalizedAccessCode };
+  }
+
+  authoringStudyRequest(path, options = {}) {
+    return this.request(path, {
+      ...options,
+      headers: {
+        ...this.authoringStudyHeaders(),
         ...(options.headers || {}),
       },
     });
@@ -282,6 +305,44 @@ export class ApiClient {
     const disposition = response.headers?.get?.('content-disposition') || '';
     const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || 'estudos-de-autoria.csv';
     return { blob: await response.blob(), filename };
+  }
+
+  async openAuthoringStudySession(payload) {
+    const accessCode = String(payload?.accessCode || '').trim().toUpperCase();
+    this.setAuthoringStudyAccessCode(accessCode);
+    return this.request('/api/authoring-studies/access', {
+      method: 'POST',
+      headers: this.authoringStudyHeaders(accessCode),
+      body: JSON.stringify({ ...payload, accessCode }),
+    });
+  }
+
+  async getAuthoringStudySession(sessionId) {
+    return this.authoringStudyRequest(`/api/authoring-studies/sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  async startAuthoringStudySubmission(sessionId, studyExerciseId) {
+    const data = await this.authoringStudyRequest(
+      `/api/authoring-studies/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(studyExerciseId)}/start`,
+      { method: 'POST' },
+    );
+    return data.submission;
+  }
+
+  async saveAuthoringStudySubmissionDraft(sessionId, studyExerciseId, graph) {
+    const data = await this.authoringStudyRequest(
+      `/api/authoring-studies/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(studyExerciseId)}/draft`,
+      { method: 'PUT', body: JSON.stringify({ graph }) },
+    );
+    return data.submission;
+  }
+
+  async completeAuthoringStudySubmission(sessionId, studyExerciseId, graph) {
+    const data = await this.authoringStudyRequest(
+      `/api/authoring-studies/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(studyExerciseId)}/complete`,
+      { method: 'POST', body: JSON.stringify({ graph }) },
+    );
+    return data.submission;
   }
 
   async requestForm(path, form) {

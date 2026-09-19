@@ -267,4 +267,26 @@ describe('ApiClient', () => {
       expect.objectContaining({ headers: expect.objectContaining({ 'X-Authoring-Admin-Key': 'admin-key' }) }),
     );
   });
+
+  it('uses the authoring access code header for every public study session request', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        session: { id: 'session-1' },
+        progress: { questions: [] },
+        submission: { id: 'submission-1', status: 'draft', graph: { nodes: [], edges: [] } },
+      }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+    client.setAuthoringStudyAccessCode(' author-123 ');
+
+    await client.getAuthoringStudySession('session 1');
+    await client.startAuthoringStudySubmission('session 1', 'question 1');
+    await client.saveAuthoringStudySubmissionDraft('session 1', 'question 1', { nodes: [], edges: [] });
+    await client.completeAuthoringStudySubmission('session 1', 'question 1', { nodes: [{ id: 'n1' }], edges: [] });
+
+    for (const [, options] of fetch.mock.calls) {
+      expect(options.headers).toMatchObject({ 'X-Authoring-Access-Code': 'AUTHOR-123' });
+    }
+  });
 });
