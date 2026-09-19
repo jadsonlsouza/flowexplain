@@ -64,6 +64,15 @@ def test_authoring_study_session_schema_allows_only_one_professor_per_batch(stor
     assert any(index["name"] == "idx_authoring_sessions_one_professor" and index["unique"] for index in indexes)
 
 
+def test_authoring_session_unique_constraint_is_retryable():
+    error = storage.sqlite3.IntegrityError(
+        "UNIQUE constraint failed: authoring_study_sessions.batch_id"
+    )
+
+    assert storage.is_authoring_session_unique_constraint(error) is True
+    assert storage.is_authoring_session_unique_constraint(ValueError("other error")) is False
+
+
 def test_random_study_is_exclusive_and_rolls_back_when_not_enough_questions(store):
     _approved_exercises(store, 3)
 

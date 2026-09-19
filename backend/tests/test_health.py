@@ -39,13 +39,16 @@ def test_preflight_allows_configured_vercel_origin():
         headers={
             "Origin": "https://flowexplain.vercel.app",
             "Access-Control-Request-Method": "GET",
-            "Access-Control-Request-Headers": "content-type",
+            "Access-Control-Request-Headers": "content-type, x-authoring-access-code, x-authoring-admin-key",
         },
     )
 
     assert response.status_code == 200
     assert response.headers["Access-Control-Allow-Origin"] == "https://flowexplain.vercel.app"
-    assert "content-type" in response.headers["Access-Control-Allow-Headers"].lower()
+    allowed_headers = response.headers["Access-Control-Allow-Headers"].lower()
+    assert "content-type" in allowed_headers
+    assert "x-authoring-access-code" in allowed_headers
+    assert "x-authoring-admin-key" in allowed_headers
 
 
 def test_preflight_does_not_allow_unknown_origin():

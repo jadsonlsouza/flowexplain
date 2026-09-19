@@ -685,37 +685,45 @@ class ExerciseStore:
         cleaned_code = str(access_code or "").strip().upper()
         cleaned_name = clean_evaluator_name(professor_name, "Professor name")
         normalized_name = cleaned_name.casefold()
-        with self.connect() as conn:
-            with self._authoring_transaction(conn):
-                batch = conn.execute(
-                    "select id, study_id from authoring_study_batches where access_code = ?", (cleaned_code,)
-                ).fetchone()
-                if batch is None:
-                    raise KeyError("Authoring study batch not found.")
-                session = conn.execute(
-                    """select s.id, s.batch_id, b.study_id, s.professor_name, s.created_at, s.updated_at
-                         from authoring_study_sessions s
-                         join authoring_study_batches b on b.id = s.batch_id
-                        where s.batch_id = ? and s.professor_name_normalized = ?""",
-                    (batch["id"], normalized_name),
-                ).fetchone()
-                if session is None:
-                    existing_session = conn.execute(
-                        "select 1 from authoring_study_sessions where batch_id = ? limit 1",
-                        (batch["id"],),
-                    ).fetchone()
-                    if existing_session is not None:
-                        raise PermissionError("Authoring study batch is already associated with another professor.")
-                    now = utc_now()
-                    session_id = uuid4().hex
-                    conn.execute(
-                        """insert into authoring_study_sessions
-                           (id, batch_id, professor_name, professor_name_normalized, created_at, updated_at)
-                           values (?, ?, ?, ?, ?, ?)""",
-                        (session_id, batch["id"], cleaned_name, normalized_name, now, now),
-                    )
-                    return {"id": session_id, "batchId": batch["id"], "studyId": batch["study_id"], "professorName": cleaned_name}
-                return serialize_authoring_session(session)
+        for attempt in range(2):
+            try:
+                with self.connect() as conn:
+                    with self._authoring_transaction(conn):
+                        batch = conn.execute(
+                            "select id, study_id from authoring_study_batches where access_code = ?", (cleaned_code,)
+                        ).fetchone()
+                        if batch is None:
+                            raise KeyError("Authoring study batch not found.")
+                        session = conn.execute(
+                            """select s.id, s.batch_id, b.study_id, s.professor_name, s.created_at, s.updated_at
+                                 from authoring_study_sessions s
+                                 join authoring_study_batches b on b.id = s.batch_id
+                                where s.batch_id = ? and s.professor_name_normalized = ?""",
+                            (batch["id"], normalized_name),
+                        ).fetchone()
+                        if session is None:
+                            existing_session = conn.execute(
+                                "select 1 from authoring_study_sessions where batch_id = ? limit 1",
+                                (batch["id"],),
+                            ).fetchone()
+                            if existing_session is not None:
+                                raise PermissionError("Authoring study batch is already associated with another professor.")
+                            now = utc_now()
+                            session_id = uuid4().hex
+                            conn.execute(
+                                """insert into authoring_study_sessions
+                                   (id, batch_id, professor_name, professor_name_normalized, created_at, updated_at)
+                                   values (?, ?, ?, ?, ?, ?)""",
+                                (session_id, batch["id"], cleaned_name, normalized_name, now, now),
+                            )
+                            return {"id": session_id, "batchId": batch["id"], "studyId": batch["study_id"], "professorName": cleaned_name}
+                        return serialize_authoring_session(session)
+            except Exception as exc:
+                if attempt == 0 and is_authoring_session_unique_constraint(exc):
+                    continue
+                raise
+
+        raise RuntimeError("Authoring study session retry unexpectedly exhausted.")
 
     def verify_authoring_study_session_access(self, session_id, access_code):
         cleaned_code = str(access_code or "").strip().upper()
@@ -1906,3 +1914,10 @@ def infer_block_from_label(node_id, label, index):
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def is_authoring_session_unique_constraint(error):
+    """True only for the batch-exclusive session constraint across supported DBs."""
+    if getattr(error, "sqlstate", None) == "23505":
+        return True
+    return isinstance(error, sqlite3.IntegrityError) and "authoring_study_sessions.batch_id" in str(error)
