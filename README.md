@@ -47,6 +47,7 @@ de ambiente do Cloud Run. Nunca inclua esses valores na imagem Docker.
 | --- | --- |
 | `DATABASE_URL` | **Somente servidor.** URL de conexão PostgreSQL/Supabase usada em produção. Sem ela, o desenvolvimento local usa `DATABASE_PATH` com SQLite. |
 | `OPENAI_API_KEY` | **Somente servidor.** Chave usada pelo backend para gerar exercícios, explicações e avaliações com IA. Nunca a exponha no frontend. |
+| `AUTHORING_ADMIN_KEY` | **Somente servidor.** Código exigido para administrar os estudos de autoria visual. Armazene-o como secret no Cloud Run e informe-o apenas às pessoas que administrarão esses estudos. |
 | `ALLOWED_ORIGINS` | Lista de origens web permitidas, separadas por vírgula. Em desenvolvimento, o padrão é `http://localhost:5173`; em produção é obrigatória. |
 | `PUBLIC_BASE_URL` | URL pública do frontend usada ao compor links compartilháveis. |
 | `FLASK_ENV` | Use `production` no Cloud Run. Nesse modo, a API não inicia sem `DATABASE_URL` e `ALLOWED_ORIGINS`. |
@@ -86,8 +87,8 @@ Antes do primeiro deploy, realize estes passos manualmente e nesta ordem:
 
 1. Crie o projeto Supabase e obtenha a `DATABASE_URL` Postgres pooled.
 2. Crie o repositório Artifact Registry indicado por `ARTIFACT_REGISTRY_REPOSITORY`.
-3. Crie a service account de execução do Cloud Run. Ela precisa de `Secret Manager Secret Accessor` para ler os secrets `openai-api-key` e `database-url`.
-4. Armazene `openai-api-key` e `database-url` no Secret Manager.
+3. Crie a service account de execução do Cloud Run. Ela precisa de `Secret Manager Secret Accessor` para ler os secrets `openai-api-key`, `database-url` e `authoring-admin-key`.
+4. Armazene `openai-api-key`, `database-url` e `authoring-admin-key` no Secret Manager.
 5. Configure o provedor OIDC de Workload Identity Federation do GitHub com a condição `assertion.repository == 'jads0n/flowexplain'`.
 6. Conceda à service account de deploy os papéis Cloud Run Developer, Artifact Registry Writer e Service Account User para atuar como a conta de execução.
 7. Adicione as variáveis do repositório GitHub Actions: `GCP_PROJECT_ID`, `GCP_REGION`, `WIF_PROVIDER`, `CLOUD_RUN_SERVICE`, `CLOUD_RUN_SERVICE_ACCOUNT`, `CLOUD_RUN_RUNTIME_SERVICE_ACCOUNT`, `ARTIFACT_REGISTRY_REPOSITORY` e `PRODUCTION_FRONTEND_ORIGIN`.

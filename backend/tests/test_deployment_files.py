@@ -24,5 +24,6 @@ def test_workflow_uses_oidc_and_verifies_both_apps():
     assert "PYTHONPATH=backend python -m pytest backend/tests -q" in workflow
     assert "npm ci" in workflow
     assert "--service-account ${{ vars.CLOUD_RUN_RUNTIME_SERVICE_ACCOUNT }}" in workflow
+    assert "AUTHORING_ADMIN_KEY=authoring-admin-key:latest" in workflow
     assert "GOOGLE_CREDENTIALS" not in workflow
     assert "service_account_key" not in workflow
