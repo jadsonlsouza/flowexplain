@@ -111,6 +111,17 @@ describe('AuthoringStudyWorkspaceView', () => {
     expect(wrapper.find('[data-testid="visual-flow-editor"]').attributes('data-readonly')).toBe('true');
   });
 
+  it('preserves a pending draft locally when the workspace closes before debounce', async () => {
+    const wrapper = mountWorkspace();
+
+    await wrapper.get('[data-testid="authoring-start-question-1"]').trigger('click');
+    await wrapper.get('[data-testid="editor-change"]').trigger('click');
+    wrapper.unmount();
+
+    const stored = JSON.parse(sessionStorage.getItem('authoring-study-draft:session-1:question-1'));
+    expect(stored.nodes[0]).toMatchObject({ id: 'n1', label: 'Calcular' });
+  });
+
   it('does not render private reference Mermaid, metrics, score, review, or decisions', () => {
     const wrapper = mountWorkspace({
       initialProgress: {
