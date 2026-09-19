@@ -206,4 +206,65 @@ describe('ApiClient', () => {
       expect.objectContaining({ method: 'DELETE' }),
     );
   });
+
+  it('uses the runtime-only authoring administrator key for protected study requests', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        exercises: [{ id: 'exercise-1' }],
+        study: { id: 'study-1', name: 'Autoria piloto' },
+        batches: [{ id: 'batch-1', accessCode: 'AUTHOR-1' }],
+      }),
+    }));
+    const client = new ApiClient('http://localhost:4000');
+    client.setAuthoringAdminKey(' admin-only-key ');
+
+    await expect(client.listAuthoringStudyExercises()).resolves.toEqual([{ id: 'exercise-1' }]);
+    await expect(client.createAuthoringStudy({ name: 'Autoria piloto', exerciseIds: ['exercise-1'] })).resolves.toMatchObject({
+      study: { id: 'study-1' },
+    });
+    await expect(client.createRandomAuthoringStudy({
+      name: 'Autoria piloto', professorCount: 2, questionsPerProfessor: 3,
+    })).resolves.toMatchObject({ batches: [{ id: 'batch-1' }] });
+
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      'http://localhost:4000/api/authoring-studies/exercises',
+      expect.objectContaining({ headers: expect.objectContaining({ 'X-Authoring-Admin-Key': 'admin-only-key' }) }),
+    );
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      'http://localhost:4000/api/authoring-studies',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ name: 'Autoria piloto', exerciseIds: ['exercise-1'] }),
+      }),
+    );
+    expect(fetch).toHaveBeenNthCalledWith(
+      3,
+      'http://localhost:4000/api/authoring-studies/random',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('downloads authoring study CSV through an authenticated request instead of exposing the key in a URL', async () => {
+    const blob = new Blob(['studyName'], { type: 'text/csv' });
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      blob: async () => blob,
+      headers: { get: () => 'attachment; filename="autoria.csv"' },
+    }));
+    const client = new ApiClient('http://localhost:4000');
+    client.setAuthoringAdminKey('admin-key');
+
+    await expect(client.fetchAuthoringStudyExport('study 1')).resolves.toEqual({
+      blob,
+      filename: 'autoria.csv',
+    });
+
+    expect(fetch).toHaveBeenCalledWith(
+      'http://localhost:4000/api/authoring-studies/study%201/export',
+      expect.objectContaining({ headers: expect.objectContaining({ 'X-Authoring-Admin-Key': 'admin-key' }) }),
+    );
+  });
 });

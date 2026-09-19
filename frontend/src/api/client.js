@@ -2,6 +2,28 @@ export class ApiClient {
   // This build-time URL is the only deployment configuration exposed to the browser.
   constructor(baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000') {
     this.baseUrl = baseUrl.replace(/\/$/, '');
+    this.authoringAdminKey = '';
+  }
+
+  setAuthoringAdminKey(key) {
+    this.authoringAdminKey = String(key || '').trim();
+  }
+
+  authoringAdminHeaders() {
+    if (!this.authoringAdminKey) {
+      throw new Error('Informe a chave administrativa dos estudos de autoria.');
+    }
+    return { 'X-Authoring-Admin-Key': this.authoringAdminKey };
+  }
+
+  authoringAdminRequest(path, options = {}) {
+    return this.request(path, {
+      ...options,
+      headers: {
+        ...this.authoringAdminHeaders(),
+        ...(options.headers || {}),
+      },
+    });
   }
 
   async listSubjects() {
@@ -196,6 +218,70 @@ export class ApiClient {
 
   async completeEvaluatorQuestion(sessionId, exerciseId) {
     return this.request(`/api/evaluator/sessions/${encodeURIComponent(sessionId)}/reviews/${encodeURIComponent(exerciseId)}/complete`, { method: 'POST' });
+  }
+
+  async listAuthoringStudyExercises() {
+    const data = await this.authoringAdminRequest('/api/authoring-studies/exercises');
+    return data.exercises || [];
+  }
+
+  async listAuthoringStudies() {
+    const data = await this.authoringAdminRequest('/api/authoring-studies');
+    return data.studies || [];
+  }
+
+  createAuthoringStudy(payload) {
+    return this.authoringAdminRequest('/api/authoring-studies', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  createRandomAuthoringStudy(payload) {
+    return this.authoringAdminRequest('/api/authoring-studies/random', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deleteAuthoringStudy(studyId) {
+    return this.authoringAdminRequest(`/api/authoring-studies/${encodeURIComponent(studyId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async listAuthoringStudyResults(studyId) {
+    const data = await this.authoringAdminRequest(`/api/authoring-studies/${encodeURIComponent(studyId)}/results`);
+    return data.results || [];
+  }
+
+  async getAuthoringStudySubmission(submissionId) {
+    const data = await this.authoringAdminRequest(`/api/authoring-studies/submissions/${encodeURIComponent(submissionId)}`);
+    return data.submission;
+  }
+
+  async saveAuthoringStudyReview(submissionId, payload) {
+    const data = await this.authoringAdminRequest(
+      `/api/authoring-studies/submissions/${encodeURIComponent(submissionId)}/review`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    );
+    return data;
+  }
+
+  async fetchAuthoringStudyExport(studyId = '') {
+    const path = studyId
+      ? `/api/authoring-studies/${encodeURIComponent(studyId)}/export`
+      : '/api/authoring-studies/export';
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      headers: this.authoringAdminHeaders(),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Não foi possível baixar o CSV.');
+    }
+    const disposition = response.headers?.get?.('content-disposition') || '';
+    const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || 'estudos-de-autoria.csv';
+    return { blob: await response.blob(), filename };
   }
 
   async requestForm(path, form) {
