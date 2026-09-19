@@ -36,6 +36,7 @@ describe('AuthoringStudyCampaignView', () => {
     const wrapper = mount(AuthoringStudyCampaignView, { props: { api, adminKey: '' } });
 
     await wrapper.get('[data-testid="authoring-admin-key"]').setValue('runtime-key');
+    expect(wrapper.find('[data-testid="authoring-study-name"]').exists()).toBe(false);
     await wrapper.get('[data-testid="authoring-admin-key-save"]').trigger('click');
     await flushPromises();
     expect(sessionStorage.getItem('authoring-study-admin-key')).toBe('runtime-key');

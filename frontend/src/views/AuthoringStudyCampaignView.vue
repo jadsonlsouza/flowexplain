@@ -10,7 +10,8 @@ const props = defineProps({
 const emit = defineEmits(['update:admin-key', 'open-results']);
 
 const activeTab = ref('create');
-const keyInput = ref(props.adminKey || sessionStorage.getItem(ADMIN_KEY_STORAGE) || '');
+const activeAdminKey = ref(props.adminKey || sessionStorage.getItem(ADMIN_KEY_STORAGE) || '');
+const keyInput = ref(activeAdminKey.value);
 const exercises = ref([]);
 const studies = ref([]);
 const selectedIds = ref([]);
@@ -21,7 +22,7 @@ const error = ref('');
 const loading = ref(false);
 
 const selectedCount = computed(() => selectedIds.value.length);
-const hasAdminKey = computed(() => Boolean(keyInput.value.trim()));
+const hasAdminKey = computed(() => Boolean(activeAdminKey.value.trim()));
 
 function applyAdminKey() {
   const key = keyInput.value.trim();
@@ -30,6 +31,7 @@ function applyAdminKey() {
     return;
   }
   sessionStorage.setItem(ADMIN_KEY_STORAGE, key);
+  activeAdminKey.value = key;
   props.api.setAuthoringAdminKey(key);
   emit('update:admin-key', key);
   error.value = '';
@@ -38,6 +40,7 @@ function applyAdminKey() {
 
 function clearAdminKey() {
   keyInput.value = '';
+  activeAdminKey.value = '';
   sessionStorage.removeItem(ADMIN_KEY_STORAGE);
   props.api.setAuthoringAdminKey('');
   emit('update:admin-key', '');
@@ -133,6 +136,7 @@ async function downloadExport(studyId = '') {
 }
 
 watch(() => props.adminKey, (key) => {
+  activeAdminKey.value = key || '';
   keyInput.value = key;
   props.api.setAuthoringAdminKey(key);
   if (key) load();
