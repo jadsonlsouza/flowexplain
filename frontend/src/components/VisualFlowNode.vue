@@ -43,11 +43,13 @@ function selectNode() {
       class="visual-flow-node__handle"
     />
     <input
-      class="visual-flow-node__label"
+      class="visual-flow-node__label nodrag"
       :value="data.label"
       :readonly="data.readonly"
       :aria-label="`Texto do bloco ${data.kind}`"
       @click.stop
+      @mousedown.stop
+      @pointerdown.stop
       @input="updateLabel"
     >
     <Handle
