@@ -191,6 +191,17 @@ def test_authoring_study_protects_admin_and_session_routes(client):
 
     assert client.get("/api/authoring-studies").status_code == 401
     assert client.post("/api/authoring-studies", json={"name": "x", "exerciseIds": [exercise_id]}).status_code == 401
+    for method, path in (
+        ("get", "/api/authoring-studies/exercises"),
+        ("post", "/api/authoring-studies/random"),
+        ("delete", "/api/authoring-studies/missing"),
+        ("get", "/api/authoring-studies/missing/results"),
+        ("get", "/api/authoring-studies/submissions/missing"),
+        ("put", "/api/authoring-studies/submissions/missing/review"),
+        ("get", "/api/authoring-studies/export"),
+        ("get", "/api/authoring-studies/missing/export"),
+    ):
+        assert getattr(client, method)(path).status_code == 401
 
     created = create_study(client, exercise_id)
     access_code = created["batches"][0]["accessCode"]

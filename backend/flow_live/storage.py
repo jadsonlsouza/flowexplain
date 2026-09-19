@@ -191,6 +191,8 @@ create index if not exists idx_authoring_batches_access_code
     on authoring_study_batches (access_code);
 create index if not exists idx_authoring_sessions_batch_professor
     on authoring_study_sessions (batch_id, professor_name_normalized);
+create unique index if not exists idx_authoring_sessions_one_professor
+    on authoring_study_sessions (batch_id);
 create index if not exists idx_authoring_submissions_session_exercise
     on authoring_study_submissions (session_id, study_exercise_id);
 """

@@ -57,6 +57,13 @@ def test_authoring_studies_only_offer_exercises_with_complete_explanations(store
         store.create_authoring_study("Estudo", [incomplete_id])
 
 
+def test_authoring_study_session_schema_allows_only_one_professor_per_batch(store):
+    with store.connect() as conn:
+        indexes = conn.execute("pragma index_list('authoring_study_sessions')").fetchall()
+
+    assert any(index["name"] == "idx_authoring_sessions_one_professor" and index["unique"] for index in indexes)
+
+
 def test_random_study_is_exclusive_and_rolls_back_when_not_enough_questions(store):
     _approved_exercises(store, 3)
 
