@@ -11,6 +11,7 @@ vi.mock('@vue-flow/core', async () => {
         nodes: { type: Array, default: () => [] },
         nodeTypes: { type: Object, default: () => ({}) },
       },
+      emits: ['connect', 'nodes-change', 'edges-change', 'edge-click', 'pane-ready'],
       setup(props, { slots }) {
         return () => h('div', { class: 'vue-flow-stub' }, [
           ...props.nodes.map((node) => h(props.nodeTypes[node.type], {
@@ -46,6 +47,10 @@ function mountEditor(props = {}) {
   });
 }
 
+function flowCanvas(wrapper) {
+  return wrapper.findComponent({ name: 'VueFlow' });
+}
+
 describe('VisualFlowEditor', () => {
   it('offers the four flowchart shapes in its palette', () => {
     const wrapper = mountEditor();
@@ -77,6 +82,12 @@ describe('VisualFlowEditor', () => {
     expect(emittedGraph.nodes.find((node) => node.id === 'n2').label).toBe('Calcular total');
   });
 
+  it('marks inline node text as nodrag so editing never starts a canvas drag', () => {
+    const wrapper = mountEditor();
+
+    expect(wrapper.find('[data-node-id="n2"] input').classes()).toContain('nodrag');
+  });
+
   it('creates and labels a connection between selected nodes', async () => {
     const wrapper = mountEditor({ graph: { nodes: initialGraph.nodes, edges: [] } });
 
@@ -101,6 +112,32 @@ describe('VisualFlowEditor', () => {
 
     const emittedGraph = wrapper.emitted('update:graph').at(-1)[0];
     expect(emittedGraph.edges).toEqual([]);
+  });
+
+  it('persists Vue Flow node remove changes and deletes the incident edges', async () => {
+    const wrapper = mountEditor();
+
+    flowCanvas(wrapper).vm.$emit('nodes-change', [{ type: 'remove', id: 'n1' }]);
+
+    const emittedGraph = wrapper.emitted('update:graph').at(-1)[0];
+    expect(emittedGraph.nodes.map((node) => node.id)).toEqual(['n2']);
+    expect(emittedGraph.edges).toEqual([]);
+  });
+
+  it('selects a canvas edge from Vue Flow’s edge-click payload for label editing', async () => {
+    const wrapper = mountEditor();
+
+    flowCanvas(wrapper).vm.$emit('edge-click', {
+      event: new MouseEvent('click'),
+      edge: { id: 'e1', source: 'n1', target: 'n2' },
+    });
+
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('[data-edge-label]').exists()).toBe(true);
+    await wrapper.find('[data-edge-label]').setValue('Não');
+
+    const emittedGraph = wrapper.emitted('update:graph').at(-1)[0];
+    expect(emittedGraph.edges[0].label).toBe('Não');
   });
 
   it('renders a read-only Mermaid preview and prevents graph edits in readonly mode', async () => {

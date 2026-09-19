@@ -164,6 +164,10 @@ function selectEdge(edge) {
   selected.value = { type: 'edge', id: edge.id };
 }
 
+function handleEdgeClick({ edge }) {
+  if (edge) selectEdge(edge);
+}
+
 function deleteSelection() {
   if (props.readonly || !selected.value) return;
   if (selected.value.type === 'edge') {
@@ -181,7 +185,14 @@ function handleNodesChange(changes) {
   if (props.readonly || !Array.isArray(changes)) return;
   let hasChange = false;
   for (const change of changes) {
-    if (change.type === 'position' && change.position) {
+    if (change.type === 'remove') {
+      workingGraph.value.nodes = workingGraph.value.nodes.filter((node) => node.id !== change.id);
+      workingGraph.value.edges = workingGraph.value.edges.filter((edge) => (
+        edge.source !== change.id && edge.target !== change.id
+      ));
+      if (selected.value?.type === 'node' && selected.value.id === change.id) selected.value = null;
+      hasChange = true;
+    } else if (change.type === 'position' && change.position) {
       const node = workingGraph.value.nodes.find((candidate) => candidate.id === change.id);
       if (node) {
         node.x = Math.max(0, Math.round(change.position.x));
@@ -263,7 +274,7 @@ function onPaneReady(instance) {
         @connect="addConnection"
         @nodes-change="handleNodesChange"
         @edges-change="handleEdgesChange"
-        @edge-click="(_, edge) => selectEdge(edge)"
+        @edge-click="handleEdgeClick"
         @pane-ready="onPaneReady"
       >
       </VueFlow>
