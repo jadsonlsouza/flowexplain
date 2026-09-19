@@ -114,6 +114,44 @@ def test_compare_authoring_graph_reports_full_match_for_equivalent_labels_and_st
         {"studentNodeId": node["id"], "referenceNodeId": node["id"], "similarity": 100}
         for node in graph()["nodes"]
     ]
+    assert comparison["scoreFormula"] == {
+        "expression": (
+            "round(coverage*0.25 + nodePrecision*0.10 + shapeFidelity*0.15 + "
+            "connectionFidelity*0.25 + edgePrecision*0.10 + decisionCoverage*0.075 + "
+            "branchLabelCoverage*0.075)"
+        ),
+        "weights": {
+            "coverage": 0.25,
+            "nodePrecision": 0.10,
+            "shapeFidelity": 0.15,
+            "connectionFidelity": 0.25,
+            "edgePrecision": 0.10,
+            "decisionCoverage": 0.075,
+            "branchLabelCoverage": 0.075,
+        },
+    }
+
+
+def test_compare_authoring_graph_penalizes_and_exposes_extra_student_nodes_and_edges():
+    reference = authoring_graph_to_mermaid(graph())
+    student = graph()
+    student["nodes"].append(
+        {"id": "n6", "kind": "process", "label": "Etapa auxiliar", "x": 10, "y": 520}
+    )
+    student["edges"].append({"id": "e5", "source": "n5", "target": "n6", "label": ""})
+
+    comparison = compare_authoring_graph(student, reference)
+
+    assert comparison["coverage"] == 100
+    assert comparison["connectionFidelity"] == 100
+    assert comparison["nodePrecision"] == 83
+    assert comparison["edgePrecision"] == 80
+    assert comparison["extraStudentNodeIds"] == ["n6"]
+    assert comparison["extraStudentEdges"] == [
+        {"id": "e5", "source": "n5", "target": "n6", "label": ""}
+    ]
+    assert comparison["score"] == 96
+    assert comparison["score"] < 100
 
 
 def test_compare_authoring_graph_keeps_pairs_one_to_one_and_reports_missing_structure():

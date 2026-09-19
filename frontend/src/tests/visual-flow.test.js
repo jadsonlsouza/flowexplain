@@ -44,4 +44,30 @@ describe('graphToMermaid', () => {
     expect(mermaid).toContain('n4 -- "Sim -\\-> n1" --> n5');
     expect(mermaid.split('\n')).toHaveLength(10);
   });
+
+  it('emits only unique Mermaid-safe node declarations and edges between those declarations', () => {
+    const value = graph();
+    value.nodes.push(
+      { id: 'bad id', kind: 'process', label: 'Não declarado', x: 0, y: 0 },
+      { id: 'n6', kind: 'circle', label: 'Forma inválida', x: 0, y: 0 },
+      { id: 'n1', kind: 'process', label: 'Duplicado', x: 0, y: 0 },
+    );
+    value.edges.push(
+      { id: 'e5', source: 'n5', target: 'bad id', label: '' },
+      { id: 'e6', source: 'n6', target: 'n1', label: '' },
+    );
+
+    expect(graphToMermaid(value)).toBe([
+      'flowchart TD',
+      'n1(["Início"])',
+      'n2[/"Ler valor"/]',
+      'n3["Somar valor"]',
+      'n4{"Valor é válido?"}',
+      'n5(["Fim"])',
+      'n1 --> n2',
+      'n2 --> n3',
+      'n3 --> n4',
+      'n4 -- "Sim" --> n5',
+    ].join('\n'));
+  });
 });

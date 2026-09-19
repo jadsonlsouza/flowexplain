@@ -19,6 +19,20 @@ MAX_EDGES = 400
 MAX_NODE_LABEL_LENGTH = 500
 MAX_EDGE_LABEL_LENGTH = 160
 MAX_POSITION = 100000
+SCORE_WEIGHTS = {
+    "coverage": 0.25,
+    "nodePrecision": 0.10,
+    "shapeFidelity": 0.15,
+    "connectionFidelity": 0.25,
+    "edgePrecision": 0.10,
+    "decisionCoverage": 0.075,
+    "branchLabelCoverage": 0.075,
+}
+SCORE_EXPRESSION = (
+    "round(coverage*0.25 + nodePrecision*0.10 + shapeFidelity*0.15 + "
+    "connectionFidelity*0.25 + edgePrecision*0.10 + decisionCoverage*0.075 + "
+    "branchLabelCoverage*0.075)"
+)
 
 
 def normalize_authoring_graph(graph):
@@ -132,30 +146,40 @@ def compare_authoring_graph(student_graph, reference_mermaid):
     reference = parse_reference_mermaid(reference_mermaid)
     pairs = _pair_nodes(student["nodes"], reference["nodes"])
     student_to_reference = {pair["studentNodeId"]: pair["referenceNodeId"] for pair in pairs}
+    student_by_id = {node["id"]: node for node in student["nodes"]}
     reference_by_id = {node["id"]: node for node in reference["nodes"]}
     paired_reference_ids = set(student_to_reference.values())
 
     coverage = _percentage(len(paired_reference_ids), len(reference["nodes"]))
+    node_precision = _percentage(len(student_to_reference), len(student["nodes"]))
     shape_matches = sum(
         1
         for student_node_id, reference_node_id in student_to_reference.items()
-        if _node_by_id(student["nodes"], student_node_id)["kind"] == reference_by_id[reference_node_id]["kind"]
+        if student_by_id[student_node_id]["kind"] == reference_by_id[reference_node_id]["kind"]
     )
     shape_fidelity = _percentage(shape_matches, len(reference["nodes"]))
 
-    student_edges = {
-        (edge["source"], edge["target"], _normalize_text(edge["label"]))
-        for edge in student["edges"]
-    }
     matched_connections = []
     missing_connections = []
+    matched_student_edge_ids = set()
     labeled_reference_edges = [edge for edge in reference["edges"] if _normalize_text(edge["label"])]
     matched_labeled_edges = 0
     for edge in reference["edges"]:
         student_source = _student_for_reference(student_to_reference, edge["source"])
         student_target = _student_for_reference(student_to_reference, edge["target"])
-        key = (student_source, student_target, _normalize_text(edge["label"]))
-        if student_source and student_target and key in student_edges:
+        matched_student_edge = next(
+            (
+                student_edge
+                for student_edge in student["edges"]
+                if student_edge["id"] not in matched_student_edge_ids
+                and student_edge["source"] == student_source
+                and student_edge["target"] == student_target
+                and _normalize_text(student_edge["label"]) == _normalize_text(edge["label"])
+            ),
+            None,
+        )
+        if matched_student_edge:
+            matched_student_edge_ids.add(matched_student_edge["id"])
             matched_connections.append({"source": edge["source"], "target": edge["target"], "label": edge["label"]})
             if _normalize_text(edge["label"]):
                 matched_labeled_edges += 1
@@ -167,32 +191,44 @@ def compare_authoring_graph(student_graph, reference_mermaid):
         1
         for reference_node in reference_decisions
         if _student_for_reference(student_to_reference, reference_node["id"])
-        and _node_by_id(student["nodes"], _student_for_reference(student_to_reference, reference_node["id"]))["kind"] == "decision"
+        and student_by_id[_student_for_reference(student_to_reference, reference_node["id"])]["kind"] == "decision"
     )
     connection_fidelity = _percentage(len(matched_connections), len(reference["edges"]))
+    edge_precision = _percentage(len(matched_student_edge_ids), len(student["edges"]))
     decision_coverage = _percentage(matched_decisions, len(reference_decisions))
     branch_label_coverage = _percentage(matched_labeled_edges, len(labeled_reference_edges))
     score = round(
-        coverage * 0.30
-        + shape_fidelity * 0.20
-        + connection_fidelity * 0.30
-        + decision_coverage * 0.10
-        + branch_label_coverage * 0.10
+        coverage * SCORE_WEIGHTS["coverage"]
+        + node_precision * SCORE_WEIGHTS["nodePrecision"]
+        + shape_fidelity * SCORE_WEIGHTS["shapeFidelity"]
+        + connection_fidelity * SCORE_WEIGHTS["connectionFidelity"]
+        + edge_precision * SCORE_WEIGHTS["edgePrecision"]
+        + decision_coverage * SCORE_WEIGHTS["decisionCoverage"]
+        + branch_label_coverage * SCORE_WEIGHTS["branchLabelCoverage"]
     )
 
     return {
         "score": score,
+        "scoreFormula": {"expression": SCORE_EXPRESSION, "weights": dict(SCORE_WEIGHTS)},
         "coverage": coverage,
+        "nodePrecision": node_precision,
         "shapeFidelity": shape_fidelity,
         "connectionFidelity": connection_fidelity,
+        "edgePrecision": edge_precision,
         "decisionCoverage": decision_coverage,
         "branchLabelCoverage": branch_label_coverage,
         "pairs": pairs,
         "missingReferenceNodeIds": [
             node["id"] for node in reference["nodes"] if node["id"] not in paired_reference_ids
         ],
+        "extraStudentNodeIds": [
+            node["id"] for node in student["nodes"] if node["id"] not in student_to_reference
+        ],
         "missingConnections": missing_connections,
         "matchedConnections": matched_connections,
+        "extraStudentEdges": [
+            edge for edge in student["edges"] if edge["id"] not in matched_student_edge_ids
+        ],
     }
 
 
@@ -309,10 +345,6 @@ def _normalize_text(value):
 
 def _percentage(numerator, denominator):
     return round((numerator / denominator) * 100) if denominator else 100
-
-
-def _node_by_id(nodes, node_id):
-    return next(node for node in nodes if node["id"] == node_id)
 
 
 def _student_for_reference(student_to_reference, reference_node_id):
