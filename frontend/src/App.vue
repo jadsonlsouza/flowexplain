@@ -10,6 +10,8 @@ import EvaluatorReviewView from './views/EvaluatorReviewView.vue';
 import AuthoringStudyCampaignView from './views/AuthoringStudyCampaignView.vue';
 import AuthoringStudyResultsView from './views/AuthoringStudyResultsView.vue';
 import AuthoringStudyReviewView from './views/AuthoringStudyReviewView.vue';
+import AuthoringStudyAccessView from './views/AuthoringStudyAccessView.vue';
+import AuthoringStudyWorkspaceView from './views/AuthoringStudyWorkspaceView.vue';
 import PracticeView from './views/PracticeView.vue';
 import ReviewDraftView from './views/ReviewDraftView.vue';
 
@@ -22,22 +24,52 @@ const practiceAnswerModes = ref([]);
 const evaluatorSession = ref(null);
 const evaluatorProgress = ref(null);
 const isEvaluatorPublic = ref(false);
+const isAuthoringStudyPublic = ref(false);
 const EVALUATOR_PUBLIC_HASH = '#/avaliar';
+const AUTHORING_STUDY_PUBLIC_HASH = '#/estudo';
+const AUTHORING_STUDY_ACCESS_STORAGE = 'authoring-study-access-code';
+const AUTHORING_STUDY_SESSION_STORAGE = 'authoring-study-session-id';
 const AUTHORING_ADMIN_KEY_STORAGE = 'authoring-study-admin-key';
 const authoringAdminKey = ref(sessionStorage.getItem(AUTHORING_ADMIN_KEY_STORAGE) || '');
 const selectedAuthoringStudyId = ref('');
 const selectedAuthoringSubmissionId = ref('');
+const authoringStudySession = ref(null);
+const authoringStudyProgress = ref(null);
+let authoringStudyRestoreAttempted = false;
 
 api.setAuthoringAdminKey?.(authoringAdminKey.value);
 
 function syncRouteFromHash() {
   const evaluatorRoute = window.location.hash === EVALUATOR_PUBLIC_HASH;
+  const authoringStudyRoute = window.location.hash === AUTHORING_STUDY_PUBLIC_HASH;
   isEvaluatorPublic.value = evaluatorRoute;
+  isAuthoringStudyPublic.value = authoringStudyRoute;
   if (evaluatorRoute && !['evaluator-access', 'evaluator-review'].includes(currentView.value)) {
     currentView.value = 'evaluator-access';
   }
-  if (!evaluatorRoute && ['evaluator-access', 'evaluator-review'].includes(currentView.value)) {
+  if (authoringStudyRoute && !['authoring-study-access', 'authoring-study-workspace'].includes(currentView.value)) {
+    currentView.value = 'authoring-study-access';
+  }
+  if (authoringStudyRoute) void restoreAuthoringStudySession();
+  if (!evaluatorRoute && !authoringStudyRoute && ['evaluator-access', 'evaluator-review', 'authoring-study-access', 'authoring-study-workspace'].includes(currentView.value)) {
     showCatalog();
+  }
+}
+
+async function restoreAuthoringStudySession() {
+  if (authoringStudyRestoreAttempted || authoringStudySession.value) return;
+  authoringStudyRestoreAttempted = true;
+  const accessCode = sessionStorage.getItem(AUTHORING_STUDY_ACCESS_STORAGE);
+  const sessionId = sessionStorage.getItem(AUTHORING_STUDY_SESSION_STORAGE);
+  if (!accessCode || !sessionId) return;
+  try {
+    api.setAuthoringStudyAccessCode(accessCode);
+    const response = await api.getAuthoringStudySession(sessionId);
+    authoringStudySession.value = response.progress.session;
+    authoringStudyProgress.value = response.progress;
+    currentView.value = 'authoring-study-workspace';
+  } catch {
+    sessionStorage.removeItem(AUTHORING_STUDY_SESSION_STORAGE);
   }
 }
 
@@ -86,6 +118,12 @@ function showEvaluatorAccess() {
   }
   syncRouteFromHash();
 }
+
+function openAuthoringStudySession(payload) {
+  authoringStudySession.value = payload.session;
+  authoringStudyProgress.value = payload.progress;
+  currentView.value = 'authoring-study-workspace';
+}
 function openEvaluatorSession(payload) {
   evaluatorSession.value = payload.session;
   evaluatorProgress.value = payload.progress;
@@ -132,7 +170,7 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="app-shell">
-    <header v-if="!isEvaluatorPublic" class="topbar">
+    <header v-if="!isEvaluatorPublic && !isAuthoringStudyPublic" class="topbar">
       <div>
         <p class="eyebrow">Fluxograma Live</p>
         <h1>Exercícios Python com fluxograma vivo</h1>
@@ -165,12 +203,13 @@ onBeforeUnmount(() => {
           Estudos de autoria
         </button>
         <a class="nav-button" :href="EVALUATOR_PUBLIC_HASH">Acessar avaliação</a>
+        <a class="nav-button" :href="AUTHORING_STUDY_PUBLIC_HASH">Participar de estudo</a>
       </nav>
     </header>
     <header v-else class="topbar evaluator-public-topbar">
       <div>
         <p class="eyebrow">Fluxograma Live</p>
-        <h1>Avaliação de fluxogramas</h1>
+        <h1>{{ isAuthoringStudyPublic ? 'Estudo de autoria visual' : 'Avaliação de fluxogramas' }}</h1>
       </div>
     </header>
 
@@ -212,6 +251,17 @@ onBeforeUnmount(() => {
       :api="api"
       :submission-id="selectedAuthoringSubmissionId"
       @back="currentView = 'authoring-results'"
+    />
+    <AuthoringStudyAccessView
+      v-else-if="currentView === 'authoring-study-access'"
+      :api="api"
+      @opened="openAuthoringStudySession"
+    />
+    <AuthoringStudyWorkspaceView
+      v-else-if="currentView === 'authoring-study-workspace' && authoringStudySession && authoringStudyProgress"
+      :api="api"
+      :session="authoringStudySession"
+      :initial-progress="authoringStudyProgress"
     />
     <EvaluatorAccessView v-else-if="currentView === 'evaluator-access'" :api="api" @opened="openEvaluatorSession" />
     <EvaluatorReviewView v-else-if="currentView === 'evaluator-review' && evaluatorSession && evaluatorProgress" :api="api" :session="evaluatorSession" :initial-progress="evaluatorProgress" />
