@@ -125,10 +125,77 @@ create table if not exists evaluator_block_reviews (
     updated_at text not null,
     primary key (session_id, exercise_id, block_id)
 );
+create table if not exists authoring_studies (
+    id text primary key,
+    name text not null,
+    created_at text not null
+);
+create table if not exists authoring_study_batches (
+    id text primary key,
+    study_id text not null references authoring_studies(id) on delete cascade,
+    name text not null,
+    access_code text not null unique,
+    professor_ordinal integer not null,
+    created_at text not null,
+    unique (study_id, professor_ordinal)
+);
+create table if not exists authoring_study_exercises (
+    id text primary key,
+    batch_id text not null references authoring_study_batches(id) on delete cascade,
+    exercise_id text not null,
+    position integer not null,
+    title text not null,
+    prompt text not null,
+    reference_code text not null,
+    reference_mermaid text not null,
+    unique (batch_id, exercise_id),
+    unique (batch_id, position)
+);
+create table if not exists authoring_study_sessions (
+    id text primary key,
+    batch_id text not null references authoring_study_batches(id) on delete cascade,
+    professor_name text not null,
+    professor_name_normalized text not null,
+    created_at text not null,
+    updated_at text not null,
+    unique (batch_id, professor_name_normalized)
+);
+create table if not exists authoring_study_submissions (
+    id text primary key,
+    session_id text not null references authoring_study_sessions(id) on delete cascade,
+    study_exercise_id text not null references authoring_study_exercises(id) on delete cascade,
+    graph_json jsonb,
+    mermaid text,
+    status text not null check(status in ('draft', 'completed')),
+    started_at text,
+    completed_at text,
+    duration_seconds integer,
+    updated_at text not null,
+    unique (session_id, study_exercise_id)
+);
+create table if not exists authoring_study_comparisons (
+    id text primary key,
+    submission_id text not null unique references authoring_study_submissions(id) on delete cascade,
+    metrics_json jsonb not null,
+    created_at text not null
+);
+create table if not exists authoring_study_reviews (
+    id text primary key,
+    submission_id text not null unique references authoring_study_submissions(id) on delete cascade,
+    decision text not null check(decision in ('correct', 'incorrect')),
+    comment text not null,
+    reviewed_at text not null
+);
 create index if not exists idx_exercises_catalog_updated
     on exercises (updated_at desc, lower(title), id);
 create index if not exists idx_exercises_subject_updated
     on exercises (subject_id, updated_at desc, lower(title), id);
+create index if not exists idx_authoring_batches_access_code
+    on authoring_study_batches (access_code);
+create index if not exists idx_authoring_sessions_batch_professor
+    on authoring_study_sessions (batch_id, professor_name_normalized);
+create index if not exists idx_authoring_submissions_session_exercise
+    on authoring_study_submissions (session_id, study_exercise_id);
 """
 
 POSTGRES_TABLES = (
@@ -142,6 +209,13 @@ POSTGRES_TABLES = (
     "evaluator_sessions",
     "evaluator_reviews",
     "evaluator_block_reviews",
+    "authoring_studies",
+    "authoring_study_batches",
+    "authoring_study_exercises",
+    "authoring_study_sessions",
+    "authoring_study_submissions",
+    "authoring_study_comparisons",
+    "authoring_study_reviews",
 )
 
 
@@ -215,6 +289,12 @@ class PostgresExerciseStore(ExerciseStore):
                         for table in POSTGRES_TABLES
                     )
                 )
+
+    def _authoring_transaction(self, conn):
+        return conn.transaction()
+
+    def _encode_authoring_json(self, value):
+        return Jsonb(value)
 
     def create_draft(self, payload):
         now = utc_now()
