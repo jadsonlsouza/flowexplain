@@ -54,7 +54,7 @@ def test_postgres_schema_initialization_enables_rls_and_revokes_data_api_roles()
     assert connection.statements[0] == "select pg_advisory_xact_lock(73194721)"
     assert len(connection.statements) == 3
     executed_sql = "\n".join(connection.statements)
-    for table in ("subjects", "exercises", "flow_blocks", "evaluator_block_reviews"):
+    for table in ("subjects", "exercises", "flow_blocks", "evaluator_block_reviews", "authoring_study_reviews"):
         assert f"alter table {table} enable row level security" in executed_sql
         assert f"revoke all on table {table} from anon" in executed_sql
         assert f"revoke all on table {table} from authenticated" in executed_sql
@@ -92,10 +92,28 @@ def test_postgres_schema_indexes_catalog_order_and_subject_filter():
     assert "idx_exercises_subject_updated" in POSTGRES_SCHEMA
 
 
+def test_postgres_schema_includes_isolated_authoring_study_tables_and_indexes():
+    for table in (
+        "authoring_studies",
+        "authoring_study_batches",
+        "authoring_study_exercises",
+        "authoring_study_sessions",
+        "authoring_study_submissions",
+        "authoring_study_comparisons",
+        "authoring_study_reviews",
+    ):
+        assert f"create table if not exists {table}" in POSTGRES_SCHEMA
+    assert "idx_authoring_batches_access_code" in POSTGRES_SCHEMA
+    assert "idx_authoring_sessions_batch_professor" in POSTGRES_SCHEMA
+    assert "idx_authoring_submissions_session_exercise" in POSTGRES_SCHEMA
+
+
 @pytest.fixture()
 def store():
     instance = PostgresExerciseStore(POSTGRES_URL)
     tables = (
+        "authoring_study_reviews, authoring_study_comparisons, authoring_study_submissions, "
+        "authoring_study_sessions, authoring_study_exercises, authoring_study_batches, authoring_studies, "
         "evaluator_block_reviews, evaluator_reviews, evaluator_sessions, "
         "evaluator_batch_exercises, evaluator_batches, rubric_candidates, "
         "test_examples, flow_blocks, exercises, subjects cascade"
@@ -170,3 +188,21 @@ def test_postgres_exports_reviews_from_all_batches(store):
     rows = store.export_all_evaluator_batches()
 
     assert {row["batchId"] for row in rows} == {first_batch["id"], second_batch["id"]}
+
+
+@requires_postgres
+def test_postgres_authoring_study_persists_a_completed_visual_submission(store):
+    exercise_id = create_approved_exercise(store, "Autoria")
+    study = store.create_authoring_study("Estudo visual", [exercise_id])
+    session = store.open_authoring_study_session(study["batches"][0]["accessCode"], "Ana")
+    question = store.get_authoring_study_session_progress(session["id"])["questions"][0]
+    graph = {
+        "nodes": [{"id": "n1", "kind": "process", "label": "Somar pares", "x": 1, "y": 2}],
+        "edges": [],
+    }
+
+    store.start_authoring_submission(session["id"], question["id"])
+    completed = store.complete_authoring_submission(session["id"], question["id"], graph)
+
+    assert completed["status"] == "completed"
+    assert store.export_authoring_study(study["study"]["id"])[0]["metricsJson"]

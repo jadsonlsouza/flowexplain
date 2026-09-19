@@ -1,11 +1,17 @@
 import json
 import sqlite3
+from contextlib import nullcontext
 from random import SystemRandom
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
 from .validation import extract_mermaid_nodes, is_mermaid_terminal_node, normalize_mermaid_node_shapes
+from .authoring_flow import (
+    authoring_graph_to_mermaid,
+    compare_authoring_graph,
+    normalize_authoring_graph,
+)
 
 
 SCHEMA = """
@@ -109,10 +115,84 @@ create table if not exists evaluator_block_reviews (
     primary key (session_id, exercise_id, block_id)
 );
 
+create table if not exists authoring_studies (
+    id text primary key,
+    name text not null,
+    created_at text not null
+);
+
+create table if not exists authoring_study_batches (
+    id text primary key,
+    study_id text not null references authoring_studies(id) on delete cascade,
+    name text not null,
+    access_code text not null unique,
+    professor_ordinal integer not null,
+    created_at text not null,
+    unique (study_id, professor_ordinal)
+);
+
+create table if not exists authoring_study_exercises (
+    id text primary key,
+    batch_id text not null references authoring_study_batches(id) on delete cascade,
+    exercise_id text not null,
+    position integer not null,
+    title text not null,
+    prompt text not null,
+    reference_code text not null,
+    reference_mermaid text not null,
+    unique (batch_id, exercise_id),
+    unique (batch_id, position)
+);
+
+create table if not exists authoring_study_sessions (
+    id text primary key,
+    batch_id text not null references authoring_study_batches(id) on delete cascade,
+    professor_name text not null,
+    professor_name_normalized text not null,
+    created_at text not null,
+    updated_at text not null,
+    unique (batch_id, professor_name_normalized)
+);
+
+create table if not exists authoring_study_submissions (
+    id text primary key,
+    session_id text not null references authoring_study_sessions(id) on delete cascade,
+    study_exercise_id text not null references authoring_study_exercises(id) on delete cascade,
+    graph_json text,
+    mermaid text,
+    status text not null check(status in ('draft', 'completed')),
+    started_at text,
+    completed_at text,
+    duration_seconds integer,
+    updated_at text not null,
+    unique (session_id, study_exercise_id)
+);
+
+create table if not exists authoring_study_comparisons (
+    id text primary key,
+    submission_id text not null unique references authoring_study_submissions(id) on delete cascade,
+    metrics_json text not null,
+    created_at text not null
+);
+
+create table if not exists authoring_study_reviews (
+    id text primary key,
+    submission_id text not null unique references authoring_study_submissions(id) on delete cascade,
+    decision text not null check(decision in ('correct', 'incorrect')),
+    comment text not null,
+    reviewed_at text not null
+);
+
 create index if not exists idx_exercises_catalog_updated
     on exercises (updated_at desc, lower(title), id);
 create index if not exists idx_exercises_subject_updated
     on exercises (subject_id, updated_at desc, lower(title), id);
+create index if not exists idx_authoring_batches_access_code
+    on authoring_study_batches (access_code);
+create index if not exists idx_authoring_sessions_batch_professor
+    on authoring_study_sessions (batch_id, professor_name_normalized);
+create index if not exists idx_authoring_submissions_session_exercise
+    on authoring_study_submissions (session_id, study_exercise_id);
 """
 
 
@@ -478,6 +558,350 @@ class ExerciseStore:
                 (subject_id,),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def _authoring_transaction(self, conn):
+        return nullcontext()
+
+    def _encode_authoring_json(self, value):
+        return json.dumps(value, ensure_ascii=False)
+
+    def list_authoring_study_exercises(self):
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                select e.id, e.title, e.prompt, s.name as subject_name
+                  from exercises e
+                  join subjects s on s.id = e.subject_id
+                 where e.status = 'approved'
+                   and trim(e.reference_code) <> ''
+                   and trim(e.mermaid) <> ''
+                 order by lower(e.title), e.id
+                """
+            ).fetchall()
+        return [
+            {"id": row["id"], "title": row["title"], "prompt": row["prompt"], "subjectName": row["subject_name"]}
+            for row in rows
+        ]
+
+    def create_authoring_study(self, name, exercise_ids):
+        cleaned_name = clean_evaluator_name(name, "Study name")
+        validated_ids = validate_exercise_ids(exercise_ids)
+        now = utc_now()
+        study_id = uuid4().hex
+        batch_id = uuid4().hex
+        with self.connect() as conn:
+            with self._authoring_transaction(conn):
+                snapshots = self._authoring_snapshots(conn, validated_ids)
+                conn.execute(
+                    "insert into authoring_studies (id, name, created_at) values (?, ?, ?)",
+                    (study_id, cleaned_name, now),
+                )
+                batch = self._insert_authoring_study_batch(
+                    conn, study_id, batch_id, cleaned_name, 1, snapshots, now
+                )
+        return {"study": {"id": study_id, "name": cleaned_name, "createdAt": now}, "batches": [batch]}
+
+    def create_random_authoring_study(self, name, professor_count, questions_per_professor):
+        cleaned_name, professor_count, questions_per_professor = validate_random_batch_request(
+            name, professor_count, questions_per_professor
+        )
+        required_count = professor_count * questions_per_professor
+        now = utc_now()
+        study_id = uuid4().hex
+        with self.connect() as conn:
+            with self._authoring_transaction(conn):
+                eligible_rows = conn.execute(
+                    """
+                    select id from exercises
+                     where status = 'approved' and trim(reference_code) <> '' and trim(mermaid) <> ''
+                     order by id
+                    """
+                ).fetchall()
+                eligible_ids = [row["id"] for row in eligible_rows]
+                if len(eligible_ids) < required_count:
+                    raise ValueError(
+                        f"São necessárias {required_count} questões elegíveis, mas existem apenas {len(eligible_ids)}."
+                    )
+                conn.execute(
+                    "insert into authoring_studies (id, name, created_at) values (?, ?, ?)",
+                    (study_id, cleaned_name, now),
+                )
+                assigned_ids = SystemRandom().sample(eligible_ids, required_count)
+                batches = []
+                for index in range(professor_count):
+                    exercise_ids = assigned_ids[index * questions_per_professor:(index + 1) * questions_per_professor]
+                    snapshots = self._authoring_snapshots(conn, exercise_ids)
+                    batches.append(self._insert_authoring_study_batch(
+                        conn, study_id, uuid4().hex, cleaned_name, index + 1, snapshots, now
+                    ))
+        return {"study": {"id": study_id, "name": cleaned_name, "createdAt": now}, "batches": batches}
+
+    def list_authoring_studies(self):
+        with self.connect() as conn:
+            studies = conn.execute(
+                "select id, name, created_at from authoring_studies order by created_at desc, id desc"
+            ).fetchall()
+            batches = conn.execute(
+                """
+                select b.id, b.study_id, b.name, b.access_code, b.professor_ordinal, b.created_at,
+                       count(e.id) as exercise_count
+                  from authoring_study_batches b
+                  left join authoring_study_exercises e on e.batch_id = b.id
+                 group by b.id, b.study_id, b.name, b.access_code, b.professor_ordinal, b.created_at
+                 order by b.professor_ordinal
+                """
+            ).fetchall()
+        batches_by_study = {}
+        for batch in batches:
+            batches_by_study.setdefault(batch["study_id"], []).append(serialize_authoring_batch(batch))
+        return [
+            {"id": study["id"], "name": study["name"], "createdAt": study["created_at"], "batches": batches_by_study.get(study["id"], [])}
+            for study in studies
+        ]
+
+    def delete_authoring_study(self, study_id):
+        with self.connect() as conn:
+            study = conn.execute("select id, name, created_at from authoring_studies where id = ?", (study_id,)).fetchone()
+            if study is None:
+                raise KeyError("Authoring study not found.")
+            conn.execute("delete from authoring_studies where id = ?", (study_id,))
+        return {"id": study["id"], "name": study["name"], "createdAt": study["created_at"]}
+
+    def open_authoring_study_session(self, access_code, professor_name):
+        cleaned_code = str(access_code or "").strip().upper()
+        cleaned_name = clean_evaluator_name(professor_name, "Professor name")
+        normalized_name = cleaned_name.casefold()
+        with self.connect() as conn:
+            with self._authoring_transaction(conn):
+                batch = conn.execute(
+                    "select id, study_id from authoring_study_batches where access_code = ?", (cleaned_code,)
+                ).fetchone()
+                if batch is None:
+                    raise KeyError("Authoring study batch not found.")
+                session = conn.execute(
+                    """select id, batch_id, professor_name, created_at, updated_at
+                         from authoring_study_sessions
+                        where batch_id = ? and professor_name_normalized = ?""",
+                    (batch["id"], normalized_name),
+                ).fetchone()
+                if session is None:
+                    now = utc_now()
+                    session_id = uuid4().hex
+                    conn.execute(
+                        """insert into authoring_study_sessions
+                           (id, batch_id, professor_name, professor_name_normalized, created_at, updated_at)
+                           values (?, ?, ?, ?, ?, ?)""",
+                        (session_id, batch["id"], cleaned_name, normalized_name, now, now),
+                    )
+                    return {"id": session_id, "batchId": batch["id"], "studyId": batch["study_id"], "professorName": cleaned_name}
+        return serialize_authoring_session(session)
+
+    def get_authoring_study_session_progress(self, session_id):
+        with self.connect() as conn:
+            session = get_authoring_session(conn, session_id)
+            exercises = conn.execute(
+                """select id, exercise_id, position, title, prompt, reference_code
+                     from authoring_study_exercises where batch_id = ? order by position""",
+                (session["batch_id"],),
+            ).fetchall()
+            submissions = conn.execute(
+                """select id, study_exercise_id, graph_json, status, started_at, completed_at,
+                           duration_seconds, updated_at
+                     from authoring_study_submissions where session_id = ?""",
+                (session_id,),
+            ).fetchall()
+        submission_by_exercise = {row["study_exercise_id"]: row for row in submissions}
+        questions = []
+        for exercise in exercises:
+            submission = submission_by_exercise.get(exercise["id"])
+            questions.append({
+                "id": exercise["id"], "exerciseId": exercise["exercise_id"], "position": exercise["position"],
+                "title": exercise["title"], "prompt": exercise["prompt"], "referenceCode": exercise["reference_code"],
+                "submission": serialize_authoring_submission_public(submission) if submission else None,
+            })
+        return {"session": serialize_authoring_session(session), "questions": questions}
+
+    def start_authoring_submission(self, session_id, study_exercise_id):
+        with self.connect() as conn:
+            with self._authoring_transaction(conn):
+                ensure_authoring_study_exercise(conn, session_id, study_exercise_id)
+                submission = conn.execute(
+                    "select * from authoring_study_submissions where session_id = ? and study_exercise_id = ?",
+                    (session_id, study_exercise_id),
+                ).fetchone()
+                if submission is None:
+                    now = utc_now()
+                    submission_id = uuid4().hex
+                    conn.execute(
+                        """insert into authoring_study_submissions
+                           (id, session_id, study_exercise_id, graph_json, mermaid, status, started_at, completed_at, duration_seconds, updated_at)
+                           values (?, ?, ?, ?, null, 'draft', null, null, null, ?)""",
+                        (submission_id, session_id, study_exercise_id, self._encode_authoring_json({"nodes": [], "edges": []}), now),
+                    )
+                    conn.execute("update authoring_study_submissions set started_at = ? where id = ?", (now, submission_id))
+                    conn.execute("update authoring_study_sessions set updated_at = ? where id = ?", (now, session_id))
+                    submission = conn.execute("select * from authoring_study_submissions where id = ?", (submission_id,)).fetchone()
+                return serialize_authoring_submission_public(submission)
+
+    def save_authoring_submission_draft(self, session_id, study_exercise_id, graph):
+        normalized = normalize_authoring_graph(graph)
+        now = utc_now()
+        with self.connect() as conn:
+            with self._authoring_transaction(conn):
+                submission = ensure_authoring_submission(conn, session_id, study_exercise_id)
+                if submission["status"] == "completed":
+                    raise ValueError("Authoring submission is already completed.")
+                conn.execute(
+                    "update authoring_study_submissions set graph_json = ?, updated_at = ? where id = ?",
+                    (self._encode_authoring_json(normalized), now, submission["id"]),
+                )
+                conn.execute("update authoring_study_sessions set updated_at = ? where id = ?", (now, session_id))
+                saved = conn.execute("select * from authoring_study_submissions where id = ?", (submission["id"],)).fetchone()
+        return serialize_authoring_submission_public(saved)
+
+    def complete_authoring_submission(self, session_id, study_exercise_id, graph):
+        normalized = normalize_authoring_graph(graph)
+        if not normalized["nodes"]:
+            raise ValueError("Authoring submission must contain at least one node.")
+        now = utc_now()
+        with self.connect() as conn:
+            with self._authoring_transaction(conn):
+                submission = ensure_authoring_submission(conn, session_id, study_exercise_id)
+                if submission["status"] == "completed":
+                    raise ValueError("Authoring submission is already completed.")
+                exercise = ensure_authoring_study_exercise(conn, session_id, study_exercise_id)
+                mermaid = authoring_graph_to_mermaid(normalized)
+                metrics = compare_authoring_graph(normalized, exercise["reference_mermaid"])
+                duration = duration_between(submission["started_at"], now)
+                conn.execute(
+                    """update authoring_study_submissions set graph_json = ?, mermaid = ?, status = 'completed',
+                         completed_at = ?, duration_seconds = ?, updated_at = ? where id = ?""",
+                    (self._encode_authoring_json(normalized), mermaid, now, duration, now, submission["id"]),
+                )
+                conn.execute(
+                    """insert into authoring_study_comparisons (id, submission_id, metrics_json, created_at)
+                       values (?, ?, ?, ?)""",
+                    (uuid4().hex, submission["id"], self._encode_authoring_json(metrics), now),
+                )
+                conn.execute("update authoring_study_sessions set updated_at = ? where id = ?", (now, session_id))
+                saved = conn.execute("select * from authoring_study_submissions where id = ?", (submission["id"],)).fetchone()
+        return {**serialize_authoring_submission_public(saved), "mermaid": mermaid, "metrics": metrics}
+
+    def list_authoring_study_results(self, study_id):
+        with self.connect() as conn:
+            study = conn.execute("select id, name, created_at from authoring_studies where id = ?", (study_id,)).fetchone()
+            if study is None:
+                raise KeyError("Authoring study not found.")
+            rows = conn.execute(
+                """select b.id as batch_id, b.name as batch_name, b.access_code, s.id as session_id,
+                           s.professor_name, e.id as study_exercise_id, e.exercise_id, e.position, e.title,
+                           sub.id as submission_id, sub.status, sub.started_at, sub.completed_at, sub.duration_seconds,
+                           cmp.metrics_json, rev.decision, rev.comment, rev.reviewed_at
+                     from authoring_study_batches b
+                     left join authoring_study_sessions s on s.batch_id = b.id
+                     left join authoring_study_exercises e on e.batch_id = b.id
+                     left join authoring_study_submissions sub on sub.session_id = s.id and sub.study_exercise_id = e.id
+                     left join authoring_study_comparisons cmp on cmp.submission_id = sub.id
+                     left join authoring_study_reviews rev on rev.submission_id = sub.id
+                    where b.study_id = ? order by b.professor_ordinal, s.professor_name, e.position""",
+                (study_id,),
+            ).fetchall()
+        grouped = {}
+        for row in rows:
+            if row["session_id"] is None:
+                continue
+            session = grouped.setdefault(row["session_id"], {"id": row["session_id"], "batchId": row["batch_id"], "batchName": row["batch_name"], "accessCode": row["access_code"], "professorName": row["professor_name"], "submissions": []})
+            session["submissions"].append({"id": row["submission_id"], "studyExerciseId": row["study_exercise_id"], "exerciseId": row["exercise_id"], "position": row["position"], "title": row["title"], "status": row["status"], "startedAt": row["started_at"], "completedAt": row["completed_at"], "durationSeconds": row["duration_seconds"], "metrics": decode_json(row["metrics_json"]) if row["metrics_json"] else None, "review": {"decision": row["decision"], "comment": row["comment"], "reviewedAt": row["reviewed_at"]} if row["decision"] else None})
+        return [{"id": study["id"], "name": study["name"], "createdAt": study["created_at"], "sessions": list(grouped.values())}]
+
+    def get_authoring_submission_for_review(self, submission_id):
+        with self.connect() as conn:
+            row = conn.execute(
+                """select sub.*, e.exercise_id, e.title, e.prompt, e.reference_code, e.reference_mermaid,
+                           cmp.metrics_json, rev.decision, rev.comment, rev.reviewed_at
+                     from authoring_study_submissions sub
+                     join authoring_study_exercises e on e.id = sub.study_exercise_id
+                     left join authoring_study_comparisons cmp on cmp.submission_id = sub.id
+                     left join authoring_study_reviews rev on rev.submission_id = sub.id
+                    where sub.id = ?""", (submission_id,)
+            ).fetchone()
+        if row is None:
+            raise KeyError("Authoring submission not found.")
+        return serialize_authoring_submission_review(row)
+
+    def save_authoring_submission_review(self, submission_id, decision, comment):
+        if decision not in {"correct", "incorrect"}:
+            raise ValueError("Decision must be correct or incorrect.")
+        if not isinstance(comment, str):
+            raise ValueError("Comment must be a string.")
+        now = utc_now()
+        with self.connect() as conn:
+            with self._authoring_transaction(conn):
+                exists = conn.execute("select 1 from authoring_study_submissions where id = ?", (submission_id,)).fetchone()
+                if exists is None:
+                    raise KeyError("Authoring submission not found.")
+                conn.execute(
+                    """insert into authoring_study_reviews (id, submission_id, decision, comment, reviewed_at)
+                       values (?, ?, ?, ?, ?)
+                       on conflict(submission_id) do update set decision = excluded.decision,
+                           comment = excluded.comment, reviewed_at = excluded.reviewed_at""",
+                    (uuid4().hex, submission_id, decision, comment, now),
+                )
+        return {"submissionId": submission_id, "decision": decision, "comment": comment, "reviewedAt": now}
+
+    def export_authoring_study(self, study_id=None):
+        where_clause = ""
+        params = ()
+        if study_id is not None:
+            where_clause = "where st.id = ?"
+            params = (study_id,)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""select st.id as study_id, st.name as study_name, b.id as batch_id, b.name as batch_name,
+                           b.access_code, s.id as session_id, s.professor_name, e.exercise_id, e.title,
+                           sub.id as submission_id, sub.status, sub.started_at, sub.completed_at, sub.duration_seconds,
+                           sub.graph_json, sub.mermaid, cmp.metrics_json, rev.decision, rev.comment, rev.reviewed_at
+                     from authoring_studies st
+                     join authoring_study_batches b on b.study_id = st.id
+                     left join authoring_study_sessions s on s.batch_id = b.id
+                     left join authoring_study_exercises e on e.batch_id = b.id
+                     left join authoring_study_submissions sub on sub.session_id = s.id and sub.study_exercise_id = e.id
+                     left join authoring_study_comparisons cmp on cmp.submission_id = sub.id
+                     left join authoring_study_reviews rev on rev.submission_id = sub.id
+                    {where_clause}
+                    order by st.created_at, b.professor_ordinal, s.professor_name, e.position""",
+                params,
+            ).fetchall()
+        return [{"studyId": row["study_id"], "studyName": row["study_name"], "batchId": row["batch_id"], "batchName": row["batch_name"], "accessCode": row["access_code"], "sessionId": row["session_id"], "professorName": row["professor_name"], "exerciseId": row["exercise_id"], "title": row["title"], "submissionId": row["submission_id"], "status": row["status"], "startedAt": row["started_at"], "completedAt": row["completed_at"], "durationSeconds": row["duration_seconds"], "graphJson": row["graph_json"], "mermaid": row["mermaid"], "metricsJson": row["metrics_json"], "decision": row["decision"], "comment": row["comment"], "reviewedAt": row["reviewed_at"]} for row in rows]
+
+    def _authoring_snapshots(self, conn, exercise_ids):
+        snapshots = []
+        for exercise_id in exercise_ids:
+            row = conn.execute(
+                """select id, title, prompt, reference_code, mermaid from exercises
+                     where id = ? and status = 'approved' and trim(reference_code) <> '' and trim(mermaid) <> ''""",
+                (exercise_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError("Eligible approved exercise not found.")
+            snapshots.append(row)
+        return snapshots
+
+    def _insert_authoring_study_batch(self, conn, study_id, batch_id, study_name, ordinal, snapshots, now):
+        access_code = create_authoring_access_code(conn)
+        batch_name = f"{study_name} - Professor {ordinal}"
+        conn.execute(
+            """insert into authoring_study_batches (id, study_id, name, access_code, professor_ordinal, created_at)
+               values (?, ?, ?, ?, ?, ?)""", (batch_id, study_id, batch_name, access_code, ordinal, now)
+        )
+        for position, snapshot in enumerate(snapshots):
+            conn.execute(
+                """insert into authoring_study_exercises
+                   (id, batch_id, exercise_id, position, title, prompt, reference_code, reference_mermaid)
+                   values (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (uuid4().hex, batch_id, snapshot["id"], position, snapshot["title"], snapshot["prompt"], snapshot["reference_code"], snapshot["mermaid"]),
+            )
+        return {"id": batch_id, "name": batch_name, "accessCode": access_code, "professorOrdinal": ordinal, "exerciseCount": len(snapshots), "createdAt": now}
 
     def list_evaluator_exercises(self):
         with self.connect() as conn:
@@ -1213,6 +1637,106 @@ def create_access_code(conn):
         ).fetchone()
         if existing is None:
             return access_code
+
+
+def create_authoring_access_code(conn):
+    while True:
+        access_code = uuid4().hex[:8].upper()
+        existing = conn.execute(
+            "select 1 from authoring_study_batches where access_code = ?", (access_code,)
+        ).fetchone()
+        if existing is None:
+            return access_code
+
+
+def serialize_authoring_batch(row):
+    return {
+        "id": row["id"],
+        "studyId": row["study_id"],
+        "name": row["name"],
+        "accessCode": row["access_code"],
+        "professorOrdinal": row["professor_ordinal"],
+        "exerciseCount": row["exercise_count"],
+        "createdAt": row["created_at"],
+    }
+
+
+def serialize_authoring_session(row):
+    return {
+        "id": row["id"],
+        "batchId": row["batch_id"],
+        "professorName": row["professor_name"],
+    }
+
+
+def serialize_authoring_submission_public(row):
+    return {
+        "id": row["id"],
+        "status": row["status"],
+        "graph": decode_json(row["graph_json"]) if row["graph_json"] else {"nodes": [], "edges": []},
+        "startedAt": row["started_at"],
+        "completedAt": row["completed_at"],
+        "durationSeconds": row["duration_seconds"],
+        "updatedAt": row["updated_at"],
+    }
+
+
+def serialize_authoring_submission_review(row):
+    return {
+        "id": row["id"],
+        "status": row["status"],
+        "graph": decode_json(row["graph_json"]) if row["graph_json"] else {"nodes": [], "edges": []},
+        "mermaid": row["mermaid"],
+        "startedAt": row["started_at"],
+        "completedAt": row["completed_at"],
+        "durationSeconds": row["duration_seconds"],
+        "exercise": {
+            "id": row["exercise_id"], "title": row["title"], "prompt": row["prompt"],
+            "referenceCode": row["reference_code"], "referenceMermaid": row["reference_mermaid"],
+        },
+        "metrics": decode_json(row["metrics_json"]) if row["metrics_json"] else None,
+        "review": {"decision": row["decision"], "comment": row["comment"], "reviewedAt": row["reviewed_at"]} if row["decision"] else None,
+    }
+
+
+def get_authoring_session(conn, session_id):
+    session = conn.execute(
+        "select id, batch_id, professor_name, created_at, updated_at from authoring_study_sessions where id = ?",
+        (session_id,),
+    ).fetchone()
+    if session is None:
+        raise KeyError("Authoring study session not found.")
+    return session
+
+
+def ensure_authoring_study_exercise(conn, session_id, study_exercise_id):
+    session = get_authoring_session(conn, session_id)
+    exercise = conn.execute(
+        "select * from authoring_study_exercises where id = ? and batch_id = ?",
+        (study_exercise_id, session["batch_id"]),
+    ).fetchone()
+    if exercise is None:
+        raise KeyError("Exercise not found in authoring study batch.")
+    return exercise
+
+
+def ensure_authoring_submission(conn, session_id, study_exercise_id):
+    ensure_authoring_study_exercise(conn, session_id, study_exercise_id)
+    submission = conn.execute(
+        "select * from authoring_study_submissions where session_id = ? and study_exercise_id = ?",
+        (session_id, study_exercise_id),
+    ).fetchone()
+    if submission is None or not submission["started_at"]:
+        raise ValueError("Authoring submission must be started before it can be saved.")
+    return submission
+
+
+def duration_between(started_at, completed_at):
+    if not started_at:
+        raise ValueError("Authoring submission must be started before it can be completed.")
+    started = datetime.fromisoformat(started_at)
+    completed = datetime.fromisoformat(completed_at)
+    return max(0, int((completed - started).total_seconds()))
 
 
 def serialize_evaluator_batch(row):
