@@ -570,11 +570,17 @@ class ExerciseStore:
             rows = conn.execute(
                 """
                 select e.id, e.title, e.prompt, s.name as subject_name
-                  from exercises e
+                 from exercises e
                   join subjects s on s.id = e.subject_id
                  where e.status = 'approved'
                    and trim(e.reference_code) <> ''
                    and trim(e.mermaid) <> ''
+                   and e.terminal_explanation_json is not null
+                   and exists (select 1 from flow_blocks b where b.exercise_id = e.id)
+                   and not exists (
+                       select 1 from flow_blocks b
+                        where b.exercise_id = e.id and b.explanation_json is null
+                   )
                  order by lower(e.title), e.id
                 """
             ).fetchall()
@@ -614,6 +620,12 @@ class ExerciseStore:
                     """
                     select id from exercises
                      where status = 'approved' and trim(reference_code) <> '' and trim(mermaid) <> ''
+                       and terminal_explanation_json is not null
+                       and exists (select 1 from flow_blocks b where b.exercise_id = exercises.id)
+                       and not exists (
+                           select 1 from flow_blocks b
+                            where b.exercise_id = exercises.id and b.explanation_json is null
+                       )
                      order by id
                     """
                 ).fetchall()
@@ -679,9 +691,10 @@ class ExerciseStore:
                 if batch is None:
                     raise KeyError("Authoring study batch not found.")
                 session = conn.execute(
-                    """select id, batch_id, professor_name, created_at, updated_at
-                         from authoring_study_sessions
-                        where batch_id = ? and professor_name_normalized = ?""",
+                    """select s.id, s.batch_id, b.study_id, s.professor_name, s.created_at, s.updated_at
+                         from authoring_study_sessions s
+                         join authoring_study_batches b on b.id = s.batch_id
+                        where s.batch_id = ? and s.professor_name_normalized = ?""",
                     (batch["id"], normalized_name),
                 ).fetchone()
                 if session is None:
@@ -694,7 +707,7 @@ class ExerciseStore:
                         (session_id, batch["id"], cleaned_name, normalized_name, now, now),
                     )
                     return {"id": session_id, "batchId": batch["id"], "studyId": batch["study_id"], "professorName": cleaned_name}
-        return serialize_authoring_session(session)
+                return serialize_authoring_session(session)
 
     def get_authoring_study_session_progress(self, session_id):
         with self.connect() as conn:
@@ -785,7 +798,7 @@ class ExerciseStore:
                 )
                 conn.execute("update authoring_study_sessions set updated_at = ? where id = ?", (now, session_id))
                 saved = conn.execute("select * from authoring_study_submissions where id = ?", (submission["id"],)).fetchone()
-        return {**serialize_authoring_submission_public(saved), "mermaid": mermaid, "metrics": metrics}
+        return {**serialize_authoring_submission_public(saved), "mermaid": mermaid}
 
     def list_authoring_study_results(self, study_id):
         with self.connect() as conn:
@@ -879,7 +892,13 @@ class ExerciseStore:
         for exercise_id in exercise_ids:
             row = conn.execute(
                 """select id, title, prompt, reference_code, mermaid from exercises
-                     where id = ? and status = 'approved' and trim(reference_code) <> '' and trim(mermaid) <> ''""",
+                     where id = ? and status = 'approved' and trim(reference_code) <> '' and trim(mermaid) <> ''
+                       and terminal_explanation_json is not null
+                       and exists (select 1 from flow_blocks b where b.exercise_id = exercises.id)
+                       and not exists (
+                           select 1 from flow_blocks b
+                            where b.exercise_id = exercises.id and b.explanation_json is null
+                       )""",
                 (exercise_id,),
             ).fetchone()
             if row is None:
@@ -1665,6 +1684,7 @@ def serialize_authoring_session(row):
     return {
         "id": row["id"],
         "batchId": row["batch_id"],
+        "studyId": row["study_id"],
         "professorName": row["professor_name"],
     }
 
@@ -1701,7 +1721,10 @@ def serialize_authoring_submission_review(row):
 
 def get_authoring_session(conn, session_id):
     session = conn.execute(
-        "select id, batch_id, professor_name, created_at, updated_at from authoring_study_sessions where id = ?",
+        """select s.id, s.batch_id, b.study_id, s.professor_name, s.created_at, s.updated_at
+             from authoring_study_sessions s
+             join authoring_study_batches b on b.id = s.batch_id
+            where s.id = ?""",
         (session_id,),
     ).fetchone()
     if session is None:
