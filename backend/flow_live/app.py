@@ -192,6 +192,8 @@ def create_app(test_config=None):
             return jsonify({"error": str(exc)}), 422
         except GeneratedPayloadError as exc:
             return jsonify({"error": str(exc)}), 422
+        except Exception as exc:
+            return jsonify({"error": f"Erro de comunicação com a IA: {str(exc)}"}), 502
         return jsonify({"exercise": store.get_exercise(exercise_id)}), 201
 
     @app.post("/api/evaluator/imports")
@@ -304,6 +306,178 @@ def create_app(test_config=None):
         except GeneratedPayloadError as exc:
             return jsonify({"error": str(exc)}), 422
         return jsonify({"exercise": exercise}), 201
+
+    def authoring_json_payload():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return None
+        return payload
+
+    def authoring_value_error_response(exc):
+        message = str(exc)
+        status = 409 if "already completed" in message or "must be started" in message else 400
+        return jsonify({"error": message}), status
+
+    def authoring_csv_download(rows, filename):
+        output = io.StringIO(newline="")
+        fieldnames = [
+            "studyId", "studyName", "batchId", "batchName", "accessCode", "sessionId",
+            "professorName", "exerciseId", "title", "submissionId", "status", "startedAt",
+            "completedAt", "durationSeconds", "graphJson", "mermaid", "metricsJson", "decision",
+            "comment", "reviewedAt",
+        ]
+        writer = csv.DictWriter(output, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+        data = io.BytesIO(output.getvalue().encode("utf-8-sig"))
+        return send_file(data, mimetype="text/csv", as_attachment=True, download_name=filename)
+
+    @app.get("/api/authoring-studies/exercises")
+    def list_authoring_study_exercises():
+        return jsonify({"exercises": store.list_authoring_study_exercises()})
+
+    @app.get("/api/authoring-studies")
+    def list_authoring_studies():
+        return jsonify({"studies": store.list_authoring_studies()})
+
+    @app.post("/api/authoring-studies")
+    def create_authoring_study():
+        payload = authoring_json_payload()
+        if payload is None:
+            return jsonify({"error": "JSON object is required."}), 400
+        try:
+            created = store.create_authoring_study(payload.get("name"), payload.get("exerciseIds"))
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(created), 201
+
+    @app.post("/api/authoring-studies/random")
+    def create_random_authoring_study():
+        payload = authoring_json_payload()
+        if payload is None:
+            return jsonify({"error": "JSON object is required."}), 400
+        try:
+            created = store.create_random_authoring_study(
+                payload.get("name"), payload.get("professorCount"), payload.get("questionsPerProfessor")
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(created), 201
+
+    @app.delete("/api/authoring-studies/<study_id>")
+    def delete_authoring_study(study_id):
+        try:
+            deleted = store.delete_authoring_study(study_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        return jsonify({"deletedStudyId": deleted["id"]})
+
+    @app.get("/api/authoring-studies/<study_id>/results")
+    def list_authoring_study_results(study_id):
+        try:
+            results = store.list_authoring_study_results(study_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        return jsonify({"results": results})
+
+    @app.get("/api/authoring-studies/submissions/<submission_id>")
+    def get_authoring_submission_for_review(submission_id):
+        try:
+            submission = store.get_authoring_submission_for_review(submission_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        return jsonify({"submission": submission})
+
+    @app.put("/api/authoring-studies/submissions/<submission_id>/review")
+    def save_authoring_submission_review(submission_id):
+        payload = authoring_json_payload()
+        if payload is None:
+            return jsonify({"error": "JSON object is required."}), 400
+        decision = payload.get("decision")
+        comment = payload.get("comment")
+        if decision not in {"correct", "incorrect"} or not isinstance(comment, str):
+            return jsonify({"error": "decision must be correct or incorrect and comment must be a string."}), 400
+        try:
+            review = store.save_authoring_submission_review(submission_id, decision, comment)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"review": review})
+
+    @app.get("/api/authoring-studies/export")
+    def export_all_authoring_studies():
+        return authoring_csv_download(store.export_authoring_study(), "estudos-de-autoria.csv")
+
+    @app.get("/api/authoring-studies/<study_id>/export")
+    def export_authoring_study(study_id):
+        try:
+            rows = store.export_authoring_study(study_id)
+            if not store.list_authoring_study_results(study_id):
+                return jsonify({"error": "Authoring study not found."}), 404
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        return authoring_csv_download(rows, f"estudo-de-autoria-{study_id}.csv")
+
+    @app.post("/api/authoring-studies/access")
+    def open_authoring_study_access():
+        payload = authoring_json_payload()
+        if payload is None:
+            return jsonify({"error": "JSON object is required."}), 400
+        try:
+            session = store.open_authoring_study_session(payload.get("accessCode"), payload.get("professorName"))
+            progress = store.get_authoring_study_session_progress(session["id"])
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"session": session, "progress": progress})
+
+    @app.get("/api/authoring-studies/sessions/<session_id>")
+    def get_authoring_study_session(session_id):
+        try:
+            progress = store.get_authoring_study_session_progress(session_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        return jsonify({"progress": progress})
+
+    @app.post("/api/authoring-studies/sessions/<session_id>/questions/<study_exercise_id>/start")
+    def start_authoring_study_submission(session_id, study_exercise_id):
+        try:
+            submission = store.start_authoring_submission(session_id, study_exercise_id)
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        except ValueError as exc:
+            return authoring_value_error_response(exc)
+        return jsonify({"submission": submission})
+
+    @app.put("/api/authoring-studies/sessions/<session_id>/questions/<study_exercise_id>/draft")
+    def save_authoring_study_submission_draft(session_id, study_exercise_id):
+        payload = authoring_json_payload()
+        if payload is None or not isinstance(payload.get("graph"), dict):
+            return jsonify({"error": "graph must be an object."}), 400
+        try:
+            submission = store.save_authoring_submission_draft(session_id, study_exercise_id, payload["graph"])
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        except ValueError as exc:
+            return authoring_value_error_response(exc)
+        return jsonify({"submission": submission})
+
+    @app.post("/api/authoring-studies/sessions/<session_id>/questions/<study_exercise_id>/complete")
+    def complete_authoring_study_submission(session_id, study_exercise_id):
+        payload = authoring_json_payload()
+        if payload is None or not isinstance(payload.get("graph"), dict):
+            return jsonify({"error": "graph must be an object."}), 400
+        try:
+            submission = store.complete_authoring_submission(session_id, study_exercise_id, payload["graph"])
+        except KeyError as exc:
+            return jsonify({"error": str(exc).strip("'")}), 404
+        except ValueError as exc:
+            return authoring_value_error_response(exc)
+        return jsonify({"submission": submission})
 
     @app.get("/api/evaluator/exercises")
     def list_evaluator_exercises():
