@@ -698,6 +698,12 @@ class ExerciseStore:
                     (batch["id"], normalized_name),
                 ).fetchone()
                 if session is None:
+                    existing_session = conn.execute(
+                        "select 1 from authoring_study_sessions where batch_id = ? limit 1",
+                        (batch["id"],),
+                    ).fetchone()
+                    if existing_session is not None:
+                        raise PermissionError("Authoring study batch is already associated with another professor.")
                     now = utc_now()
                     session_id = uuid4().hex
                     conn.execute(
@@ -708,6 +714,25 @@ class ExerciseStore:
                     )
                     return {"id": session_id, "batchId": batch["id"], "studyId": batch["study_id"], "professorName": cleaned_name}
                 return serialize_authoring_session(session)
+
+    def verify_authoring_study_session_access(self, session_id, access_code):
+        cleaned_code = str(access_code or "").strip().upper()
+        with self.connect() as conn:
+            session = conn.execute(
+                """select s.id
+                     from authoring_study_sessions s
+                     join authoring_study_batches b on b.id = s.batch_id
+                    where s.id = ? and b.access_code = ?""",
+                (session_id, cleaned_code),
+            ).fetchone()
+            if session is not None:
+                return True
+            exists = conn.execute(
+                "select 1 from authoring_study_sessions where id = ?", (session_id,)
+            ).fetchone()
+        if exists is None:
+            raise KeyError("Authoring study session not found.")
+        raise PermissionError("Authoring study session access denied.")
 
     def get_authoring_study_session_progress(self, session_id):
         with self.connect() as conn:
@@ -850,9 +875,13 @@ class ExerciseStore:
         now = utc_now()
         with self.connect() as conn:
             with self._authoring_transaction(conn):
-                exists = conn.execute("select 1 from authoring_study_submissions where id = ?", (submission_id,)).fetchone()
+                exists = conn.execute(
+                    "select status from authoring_study_submissions where id = ?", (submission_id,)
+                ).fetchone()
                 if exists is None:
                     raise KeyError("Authoring submission not found.")
+                if exists["status"] != "completed":
+                    raise ValueError("Authoring submission must be completed before review.")
                 conn.execute(
                     """insert into authoring_study_reviews (id, submission_id, decision, comment, reviewed_at)
                        values (?, ?, ?, ?, ?)
