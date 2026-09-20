@@ -6,7 +6,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .validation import extract_mermaid_nodes, is_mermaid_terminal_node, normalize_mermaid_node_shapes
+from .validation import (
+    extract_mermaid_nodes,
+    is_mermaid_terminal_node,
+    normalize_generated_explanations,
+    normalize_mermaid_node_shapes,
+)
 from .authoring_flow import (
     authoring_graph_to_mermaid,
     compare_authoring_graph,
@@ -347,6 +352,66 @@ class ExerciseStore:
             conn.execute(
                 "update exercises set generation_payload_json = ? where id = ?",
                 (json.dumps(generation_payload, ensure_ascii=False), exercise_id),
+            )
+        return self.get_exercise(exercise_id)
+
+    def list_explanation_regeneration_exercise_ids(self):
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                select e.id
+                  from exercises e
+                 where trim(e.reference_code) <> ''
+                   and trim(e.mermaid) <> ''
+                   and exists (select 1 from flow_blocks b where b.exercise_id = e.id)
+                 order by e.created_at, e.id
+                """
+            ).fetchall()
+        return [row["id"] for row in rows]
+
+    def replace_explanations(self, exercise_id, explanations):
+        exercise = self.get_exercise(exercise_id)
+        if exercise is None:
+            raise KeyError("Exercise not found.")
+
+        normalized = normalize_generated_explanations(
+            explanations,
+            exercise["blocks"],
+            exercise["referenceCode"],
+        )
+        explanations_by_id = {
+            explanation["id"]: {field: value for field, value in explanation.items() if field != "id"}
+            for explanation in normalized["explanations"]
+        }
+        updated_blocks = [
+            {**block, "explanation": explanations_by_id[block["id"]]}
+            for block in exercise["blocks"]
+        ]
+        generation_payload = {
+            **exercise["generationPayload"],
+            "blocks": updated_blocks,
+            "terminalExplanation": normalized["terminalExplanation"],
+        }
+
+        with self.connect() as conn:
+            current = conn.execute(
+                "select id from exercises where id = ?", (exercise_id,)
+            ).fetchone()
+            if current is None:
+                raise KeyError("Exercise not found.")
+            self._replace_block_rows(conn, exercise_id, updated_blocks)
+            conn.execute(
+                """
+                update exercises
+                   set generation_payload_json = ?, terminal_explanation_json = ?, updated_at = ?
+                 where id = ?
+                """,
+                (
+                    json.dumps(generation_payload, ensure_ascii=False),
+                    json.dumps(normalized["terminalExplanation"], ensure_ascii=False),
+                    utc_now(),
+                    exercise_id,
+                ),
             )
         return self.get_exercise(exercise_id)
 

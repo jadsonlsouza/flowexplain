@@ -144,6 +144,36 @@ def test_replace_blocks_raises_for_missing_exercise(tmp_path):
         store.replace_blocks("missing", precise_blocks())
 
 
+def test_replace_explanations_updates_only_explanation_data(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    payload = canonical_payload()
+    exercise_id = store.create_draft(payload)
+    original = store.get_exercise(exercise_id)
+    regenerated = {
+        "explanations": [
+            {
+                "id": block["id"],
+                "summary": f"Novo propósito: {block['label']}.",
+                "pythonSnippet": block["explanation"]["pythonSnippet"],
+                "sourceLines": block["explanation"]["sourceLines"],
+                "steps": ["Explica o trecho de forma progressiva."],
+            }
+            for block in original["blocks"]
+        ]
+    }
+
+    updated = store.replace_explanations(exercise_id, regenerated)
+
+    assert [block["explanation"]["summary"] for block in updated["blocks"]] == [
+        f"Novo propósito: {block['label']}." for block in original["blocks"]
+    ]
+    assert [block["rubric"] for block in updated["blocks"]] == [
+        block["rubric"] for block in original["blocks"]
+    ]
+    assert updated["mermaid"] == original["mermaid"]
+    assert updated["referenceCode"] == original["referenceCode"]
+
+
 def test_rubric_candidate_is_scoped_to_its_exercise_and_consumed_once(tmp_path):
     store = ExerciseStore(tmp_path / "db.sqlite")
     exercise_id = store.create_draft(sample_payload())
