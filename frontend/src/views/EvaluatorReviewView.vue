@@ -291,7 +291,7 @@ function previous() {
             <p>{{ block?.explanation?.summary || 'Explicação ainda indisponível.' }}</p>
           </div>
           <div class="explanation-part">
-            <h3>Trecho do código gabarito</h3>
+            <h3>Trecho de código</h3>
             <pre data-testid="block-code" class="reference-code">{{ block?.explanation?.pythonSnippet || '' }}</pre>
           </div>
           <div class="explanation-part">
