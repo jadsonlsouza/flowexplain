@@ -341,16 +341,27 @@ CLASSIFICAÇÃO PELA AÇÃO PRINCIPAL
 WORKED_EXAMPLE_GUIDANCE = """
 EXPLICAÇÕES POR EXEMPLOS RESOLVIDOS (worked examples)
 Atue como professor de Pensamento Computacional: explique a resolução do problema, não apenas a sintaxe.
-Escolha um exemplo ilustrativo pequeno, compatível com o enunciado e o código. Use os mesmos dados e acompanhe seus valores ao longo dos blocos, sem reiniciar ou trocar o exemplo a cada explicação.
-Em summary, explique o subobjetivo do bloco no problema. Em steps, mostre passo a passo o estado anterior, a operação ou decisão, o estado resultante e por que o próximo passo é necessário. Use de 1 a 5 passos curtos, sem repetir o resumo.
-Para entrada, mostre um valor recebido e onde fica guardado. Para processamento, mostre a transformação concreta. Para saída, mostre o resultado do exemplo e seu significado no problema.
+Explique primeiro o mecanismo real do trecho Python e depois, somente quando ajudar a entender a lógica, faça uma simulação curta com valores coerentes. Nunca use apenas 'exemplo ilustrativo' ou uma frase do tipo 'o usuário insere 2': isso não substitui explicar o código.
+Em summary, explique o subobjetivo do bloco no problema. Em steps, apresente o estado anterior, a instrução Python, seu efeito e por que o próximo passo é necessário. Use de 2 a 5 passos curtos; para blocos de entrada com conversão, use ao menos 3 passos.
+
+COMO EXPLICAR ENTRADA DE DADOS
+- Diga explicitamente que input() pausa o programa, mostra a mensagem entre aspas quando houver uma, e recebe o que a pessoa digita como texto.
+- Se houver int(input(...)), explique a ordem: input() recebe o texto; int(...) converte esse texto para número inteiro; a atribuição guarda o número na variável. Para float(...), explique conversão para número decimal. Não diga que input já devolve um número.
+- Explique o nome e o papel da variável no problema e onde ela será usada adiante. Uma simulação opcional deve vir depois dessa explicação, escrita como 'Se a pessoa digitar 2, ...', sem chamar isso de exemplo ilustrativo.
+
+COMO EXPLICAR OS OUTROS TIPOS DE BLOCO
+- Para processamento e atribuição, explique os operandos, a transformação e onde o resultado é guardado antes de usar números concretos.
+- Para saída, explique que print() transforma o valor final em uma mensagem visível para quem executa o programa e relacione a mensagem à pergunta do enunciado.
+- Para decisões, explique a comparação, os valores ou condições que ela testa e o motivo de cada ramo. Para laços, explique repetição, atualização de estado e condição de parada.
+
+Use os mesmos dados em qualquer simulação ao longo dos blocos, sem reiniciar ou trocar os valores. Para processamento, mostre a transformação concreta. Para saída, mostre o resultado da simulação e seu significado no problema.
 Para decisões, avalie a condição com os valores do exemplo e indique qual ramo segue. Se explicar o outro ramo, identifique explicitamente um cenário alternativo, sem fingir que ambos ocorrem na mesma execução.
 Para laços, ilustre uma ou duas iterações, o que muda e a condição de parada. Não invente iterações nem resultados incompatíveis com o gabarito.
 Relacione cada explicação ao enunciado, ao código e às conexões reais do fluxograma. Pode citar variáveis, expressões e trechos Python. Não diga que executou o código: é uma simulação didática. Não copie o exemplo abaixo para problemas diferentes.
 
 EXEMPLO DO ESTILO ESPERADO
 Problema: ler uma quantidade e mostrar seu dobro. Código: quantidade = int(input()); dobro = quantidade * 2; print(dobro).
-Ler quantidade: summary='Obter a quantidade que queremos dobrar.' steps=['No exemplo ilustrativo, a entrada é 3; quantidade passa a guardar 3.', 'Esse valor será usado no cálculo do próximo bloco.']
+Ler quantidade: summary='Obter a quantidade que será usada para calcular o dobro.' steps=['input() espera a pessoa informar uma quantidade; como não há mensagem entre aspas, a leitura é feita sem texto de orientação.', 'int(...) converte o texto recebido para número inteiro, necessário para multiplicar a quantidade depois.', 'A atribuição guarda esse número em quantidade; se a pessoa digitar 3, quantidade passa a valer 3 para o próximo bloco.']
 Calcular dobro: summary='Determinar uma quantidade duas vezes maior.' steps=['Antes do cálculo, quantidade vale 3.', 'dobro = quantidade * 2 transforma 3 em 6 e guarda 6 em dobro.', 'O próximo bloco vai apresentar esse resultado.']
 Exibir dobro: summary='Comunicar a quantidade dobrada pedida pelo problema.' steps=['dobro já vale 6; print(dobro) mostra 6.', 'A saída responde ao problema para a entrada 3; o fluxo segue para Fim.']
 Este é um exemplo pedagógico, não o formato de saída: respeite o contrato JSON e os IDs recebidos.
