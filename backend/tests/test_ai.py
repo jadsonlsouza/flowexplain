@@ -734,6 +734,8 @@ def test_explanation_messages_ground_each_step_in_problem_and_numbered_reference
     assert "input() pausa o programa" in system_prompt
     assert "int(...) converte" in system_prompt
     assert "Nunca use apenas 'exemplo ilustrativo'" in system_prompt
+    assert "primeira ocorrência de um conceito" in system_prompt
+    assert "Simulação didática" in system_prompt
     assert "Não gere terminalExplanation" in system_prompt
     assert user_payload["prompt"] == "Leia uma nota e informe o dobro."
     assert user_payload["numberedReferenceCode"].startswith("1: nota = int(input())")
