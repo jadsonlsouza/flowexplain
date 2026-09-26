@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
-import { Trash2 } from 'lucide-vue-next';
+import { RefreshCw, Trash2 } from 'lucide-vue-next';
 
 const props = defineProps({ api: { type: Object, required: true } });
 const exercises = ref([]);
@@ -12,6 +12,8 @@ const randomBatch = ref({ name: '', reviewerCount: 1, questionsPerReviewer: 1 })
 const generatedRandomBatches = ref([]);
 const error = ref('');
 const loading = ref(false);
+const refreshingBatches = ref(false);
+const refreshError = ref('');
 
 const selectedCount = computed(() => selectedIds.value.length);
 
@@ -27,6 +29,18 @@ async function load() {
     error.value = err.message || 'Não foi possível carregar as avaliações.';
   } finally {
     loading.value = false;
+  }
+}
+
+async function refreshBatches() {
+  refreshingBatches.value = true;
+  refreshError.value = '';
+  try {
+    batches.value = await props.api.listEvaluatorBatches();
+  } catch (err) {
+    refreshError.value = err.message || 'Não foi possível atualizar o progresso.';
+  } finally {
+    refreshingBatches.value = false;
   }
 }
 
@@ -175,13 +189,45 @@ onMounted(load);
     <section class="panel stack">
       <div class="section-heading">
         <h2>Lotes criados</h2>
+        <button
+          data-testid="refresh-evaluator-progress"
+          class="icon-button"
+          type="button"
+          :disabled="refreshingBatches"
+          aria-label="Atualizar progresso das avaliações"
+          title="Atualizar progresso das avaliações"
+          @click="refreshBatches"
+        >
+          <RefreshCw :size="17" aria-hidden="true" />
+        </button>
         <a class="button secondary download-link" :href="props.api.evaluatorAllBatchesExportUrl()">Baixar todas as avaliações</a>
       </div>
+      <p v-if="refreshError" class="status status-error">{{ refreshError }}</p>
       <div class="mini-card-grid">
         <article v-for="batch in batches" :key="batch.id" class="mini-card">
           <strong>{{ batch.name }}</strong>
           <span>{{ batch.exerciseCount }} questão(ões)</span>
           <code class="code-pill">{{ batch.accessCode }}</code>
+          <div v-if="batch.reviewerProgress?.length" class="evaluator-progress-list">
+            <div v-for="reviewer in batch.reviewerProgress" :key="reviewer.reviewerName" class="evaluator-progress">
+              <div class="evaluator-progress__heading">
+                <strong>{{ reviewer.reviewerName }}</strong>
+                <span>{{ reviewer.percent.toLocaleString('pt-BR') }}%</span>
+              </div>
+              <div
+                class="evaluator-progress__track"
+                role="progressbar"
+                :aria-label="`Progresso de ${reviewer.reviewerName}`"
+                :aria-valuenow="reviewer.percent"
+                aria-valuemin="0"
+                aria-valuemax="100"
+              >
+                <span class="evaluator-progress__fill" :class="{ 'is-complete': reviewer.percent === 100 }" :style="{ width: `${reviewer.percent}%` }" />
+              </div>
+              <small>{{ reviewer.completedCount }} de {{ reviewer.totalCount }} questões concluídas</small>
+            </div>
+          </div>
+          <p v-else class="muted evaluator-progress__empty">Nenhum avaliador iniciou este lote.</p>
           <a class="button secondary download-link" :href="props.api.evaluatorBatchExportUrl(batch.id)">Baixar CSV</a>
           <button
             class="icon-button danger"

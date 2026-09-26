@@ -838,7 +838,7 @@ def test_catalog_keeps_campaigns_that_still_have_other_exercises(client):
     assert deleted.status_code == 200
     assert deleted.get_json()["deletedBatchIds"] == []
     assert client.get("/api/evaluator/batches").get_json()["batches"] == [
-        {**batch, "exerciseCount": 1}
+        {**batch, "exerciseCount": 1, "reviewerProgress": []}
     ]
 
 
@@ -2167,7 +2167,9 @@ def test_evaluator_lists_exercises_and_creates_and_lists_batch(client):
     assert exercises.get_json()["exercises"][0]["id"] == exercise_id
     assert created.status_code == 201
     assert created.get_json()["batch"]["exerciseCount"] == 1
-    assert batches.get_json()["batches"] == [created.get_json()["batch"]]
+    assert batches.get_json()["batches"] == [
+        {**created.get_json()["batch"], "reviewerProgress": []}
+    ]
 
 
 def test_evaluator_creates_random_non_repeating_batches(tmp_path):

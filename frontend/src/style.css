@@ -473,6 +473,61 @@ pre,
   color: #334155;
 }
 
+.evaluator-progress-list {
+  display: grid;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.evaluator-progress {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.evaluator-progress__heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.evaluator-progress__heading strong {
+  overflow-wrap: anywhere;
+}
+
+.evaluator-progress__heading span {
+  color: #0f766e;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.evaluator-progress__track {
+  height: 9px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #dbe4ee;
+}
+
+.evaluator-progress__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #0d9488;
+}
+
+.evaluator-progress__fill.is-complete {
+  background: #16a34a;
+}
+
+.evaluator-progress small,
+.evaluator-progress__empty {
+  color: #64748b;
+}
+
 .status {
   margin: 0;
   border-radius: 8px;

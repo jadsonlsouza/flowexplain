@@ -178,6 +178,23 @@ def test_postgres_reopens_same_reviewer_session(store):
 
 
 @requires_postgres
+def test_postgres_lists_completion_progress_for_each_evaluator(store):
+    first_id = create_approved_exercise(store, "Primeira")
+    second_id = create_approved_exercise(store, "Segunda")
+    batch = store.create_evaluator_batch("Lote", [first_id, second_id])
+    session = store.open_evaluator_session(batch["accessCode"], "Ana")
+    store.save_evaluator_general_review(session["id"], first_id, "Fluxo correto")
+
+    for block in store.get_evaluator_session_progress(session["id"])["questions"][0]["reviewBlocks"]:
+        store.save_evaluator_block_review(session["id"], first_id, block["id"], "correct", "")
+    store.complete_evaluator_question(session["id"], first_id)
+
+    assert store.list_evaluator_batches()[0]["reviewerProgress"] == [{
+        "reviewerName": "Ana", "completedCount": 1, "totalCount": 2, "percent": 50.0,
+    }]
+
+
+@requires_postgres
 def test_postgres_exports_reviews_from_all_batches(store):
     first_exercise_id = create_approved_exercise(store, "Primeira")
     second_exercise_id = create_approved_exercise(store, "Segunda")

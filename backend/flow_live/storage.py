@@ -1171,7 +1171,37 @@ class ExerciseStore:
                  order by b.created_at desc, b.id desc
                 """
             ).fetchall()
-        return [serialize_evaluator_batch(row) for row in rows]
+            progress_rows = conn.execute(
+                """
+                select s.batch_id, s.reviewer_name,
+                       count(e.exercise_id) as total_count,
+                       count(r.exercise_id) as completed_count
+                  from evaluator_sessions s
+                  left join evaluator_batch_exercises e on e.batch_id = s.batch_id
+                  left join evaluator_reviews r
+                    on r.session_id = s.id
+                   and r.exercise_id = e.exercise_id
+                   and r.completed_at is not null
+                 group by s.id, s.batch_id, s.reviewer_name, s.created_at
+                 order by s.created_at, s.id
+                """
+            ).fetchall()
+
+        progress_by_batch = {}
+        for row in progress_rows:
+            total = row["total_count"]
+            completed = row["completed_count"]
+            progress_by_batch.setdefault(row["batch_id"], []).append({
+                "reviewerName": row["reviewer_name"],
+                "completedCount": completed,
+                "totalCount": total,
+                "percent": round(100 * completed / total, 1) if total else 0.0,
+            })
+
+        return [
+            {**serialize_evaluator_batch(row), "reviewerProgress": progress_by_batch.get(row["id"], [])}
+            for row in rows
+        ]
 
     def delete_evaluator_batch(self, batch_id):
         with self.connect() as conn:

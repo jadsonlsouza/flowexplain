@@ -399,7 +399,33 @@ def test_evaluator_batch_snapshots_two_exercises_in_requested_order(tmp_path):
             "status": "open",
             "exerciseCount": 2,
             "createdAt": batch["createdAt"],
+            "reviewerProgress": [{
+                "reviewerName": "Ana", "completedCount": 0, "totalCount": 2,
+                "percent": 0.0,
+            }],
         }
+    ]
+
+
+def test_evaluator_batch_progress_counts_only_completed_questions_per_reviewer(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    first_id = create_approved_exercise(store, "Primeira")
+    second_id = create_approved_exercise(store, "Segunda")
+    batch = store.create_evaluator_batch("Lote", [first_id, second_id])
+    assert store.list_evaluator_batches()[0]["reviewerProgress"] == []
+
+    ana = store.open_evaluator_session(batch["accessCode"], "Ana")
+    store.open_evaluator_session(batch["accessCode"], "Bruno")
+    store.save_evaluator_general_review(ana["id"], first_id, "Avaliação em andamento")
+    assert store.list_evaluator_batches()[0]["reviewerProgress"][0]["completedCount"] == 0
+
+    for block in store.get_evaluator_session_progress(ana["id"])["questions"][0]["reviewBlocks"]:
+        store.save_evaluator_block_review(ana["id"], first_id, block["id"], "correct", "")
+    store.complete_evaluator_question(ana["id"], first_id)
+
+    assert store.list_evaluator_batches()[0]["reviewerProgress"] == [
+        {"reviewerName": "Ana", "completedCount": 1, "totalCount": 2, "percent": 50.0},
+        {"reviewerName": "Bruno", "completedCount": 0, "totalCount": 2, "percent": 0.0},
     ]
 
 
