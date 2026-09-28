@@ -550,6 +550,7 @@ def test_export_evaluator_batch_includes_two_reviewers_and_unanswered_blocks(tmp
     assert answered["batchStatus"] == "open"
     assert answered["questionId"] == exercise_id
     assert answered["questionTitle"] == "Somar pares"
+    assert answered["questionSubject"] == "Laços"
     assert answered["blockLabel"] == "Ler número"
     assert answered["blockKind"] == "input"
     assert answered["explanationSummary"] == "Lê o número que será usado no cálculo."
@@ -566,6 +567,31 @@ def test_export_evaluator_batch_includes_two_reviewers_and_unanswered_blocks(tmp
     )
     assert unanswered["decision"] is None
     assert unanswered["observation"] is None
+    assert unanswered["questionSubject"] == "Laços"
+
+
+def test_export_evaluator_batch_recovers_subject_for_older_snapshot(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    exercise_id = create_approved_exercise(store)
+    batch = store.create_evaluator_batch("Lote antigo", [exercise_id])
+    session = store.open_evaluator_session(batch["accessCode"], "Ana")
+    store.save_evaluator_general_review(session["id"], exercise_id, "Avaliação já salva")
+
+    with store.connect() as conn:
+        row = conn.execute(
+            "select snapshot_json from evaluator_batch_exercises where batch_id = ? and exercise_id = ?",
+            (batch["id"], exercise_id),
+        ).fetchone()
+        snapshot = storage.decode_json(row["snapshot_json"])
+        snapshot.pop("subject")
+        conn.execute(
+            "update evaluator_batch_exercises set snapshot_json = ? where batch_id = ? and exercise_id = ?",
+            (storage.json.dumps(snapshot, ensure_ascii=False), batch["id"], exercise_id),
+        )
+
+    rows = store.export_evaluator_batch(batch["id"])
+    assert {row["questionSubject"] for row in rows} == {"Laços"}
+    assert {row["generalOpinion"] for row in rows} == {"Avaliação já salva"}
 
 
 def test_delete_evaluator_batch_removes_its_reviews_but_keeps_catalog_exercise(tmp_path):

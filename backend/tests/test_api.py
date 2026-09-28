@@ -2508,6 +2508,8 @@ def test_evaluator_csv_export_includes_two_names_unanswered_rows_and_quoted_text
     ana = next(row for row in rows if row["reviewerName"] == "Ana")
     bruno = next(row for row in rows if row["reviewerName"] == "Bruno")
     assert ana["batchName"] == "Lote, setembro"
+    assert ana["questionSubject"] == "Entrada"
+    assert bruno["questionSubject"] == "Entrada"
     assert ana["observation"] == "Certo, mesmo\ncom quebra."
     assert ana["generalOpinion"] == "Bom, com detalhe\nem outra linha."
     assert bruno["decision"] == ""
@@ -2543,6 +2545,7 @@ def test_evaluator_csv_export_all_batches_includes_every_batch(client):
     assert "avaliacoes-todos-os-lotes.csv" in response.headers["Content-Disposition"]
     assert {row["batchName"] for row in rows} == {"Turma A", "Turma B"}
     assert {row["reviewerName"] for row in rows} == {"Ana", "Bruno"}
+    assert {row["questionSubject"] for row in rows} == {"Entrada"}
 
 
 def test_evaluator_api_maps_validation_and_missing_resources(client):

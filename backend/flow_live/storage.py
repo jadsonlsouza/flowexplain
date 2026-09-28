@@ -1466,10 +1466,13 @@ class ExerciseStore:
             ).fetchall()
             snapshots = conn.execute(
                 """
-                select exercise_id, snapshot_json
-                  from evaluator_batch_exercises
-                 where batch_id = ?
-                 order by sort_order
+                select entry.exercise_id, entry.snapshot_json,
+                       subject.name as catalog_subject_name
+                  from evaluator_batch_exercises entry
+                  left join exercises exercise on exercise.id = entry.exercise_id
+                  left join subjects subject on subject.id = exercise.subject_id
+                 where entry.batch_id = ?
+                 order by entry.sort_order
                 """,
                 (batch_id,),
             ).fetchall()
@@ -1498,6 +1501,11 @@ class ExerciseStore:
         for session in sessions:
             for snapshot_row in snapshots:
                 snapshot = decode_json(snapshot_row["snapshot_json"])
+                snapshot_subject = snapshot.get("subject")
+                question_subject = (
+                    snapshot_subject.get("name") if isinstance(snapshot_subject, dict)
+                    else snapshot_subject
+                ) or snapshot_row["catalog_subject_name"] or ""
                 general_review = reviews_by_key.get((session["id"], snapshot["id"]))
                 terminal_explanation = snapshot.get("terminalExplanation") or {}
                 for block in evaluator_review_blocks(snapshot):
@@ -1513,6 +1521,7 @@ class ExerciseStore:
                             "reviewerName": session["reviewer_name"],
                             "questionId": snapshot["id"],
                             "questionTitle": snapshot["title"],
+                            "questionSubject": question_subject,
                             "blockId": block["id"],
                             "blockLabel": block["label"],
                             "blockKind": block["kind"],

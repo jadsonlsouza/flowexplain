@@ -206,6 +206,7 @@ def test_postgres_exports_reviews_from_all_batches(store):
     rows = store.export_all_evaluator_batches()
 
     assert {row["batchId"] for row in rows} == {first_batch["id"], second_batch["id"]}
+    assert {row["questionSubject"] for row in rows} == {"Laços"}
 
 
 @requires_postgres
