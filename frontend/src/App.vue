@@ -1,5 +1,6 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { locale } from './lib/locale.js';
 import { ApiClient } from './api/client.js';
 import CatalogView from './views/CatalogView.vue';
 import CreateExerciseView from './views/CreateExerciseView.vue';
@@ -16,6 +17,7 @@ import PracticeView from './views/PracticeView.vue';
 import ReviewDraftView from './views/ReviewDraftView.vue';
 
 const api = new ApiClient();
+const { language, setLanguage, t } = locale;
 const currentView = ref('catalog');
 const currentDraft = ref(null);
 const selectedExerciseId = ref(null);
@@ -173,44 +175,50 @@ onBeforeUnmount(() => {
     <header v-if="!isEvaluatorPublic && !isAuthoringStudyPublic" class="topbar">
       <div>
         <p class="eyebrow">Fluxograma Live</p>
-        <h1>Exercícios Python com fluxograma vivo</h1>
+        <h1>{{ t('Exercícios Python com fluxograma vivo') }}</h1>
       </div>
-      <nav class="topnav" aria-label="Navegação principal">
+      <nav class="topnav" :aria-label="t('Navegação principal')">
         <button class="nav-button" type="button" data-testid="nav-catalog" @click="showCatalog">
-          Catálogo
+          {{ t('Catálogo') }}
         </button>
         <select
           v-if="currentView === 'practice' && practiceAnswerModes.length > 1"
           v-model="practiceAnswerMode"
           data-testid="app-answer-mode-select"
           class="topnav-select"
-          aria-label="Modo de resposta"
+          :aria-label="t('Modo de resposta')"
         >
           <option v-for="mode in practiceAnswerModes" :key="mode.value" :value="mode.value">
             {{ mode.label }}
           </option>
         </select>
         <button class="nav-button" type="button" data-testid="nav-create" @click="showCreate">
-          Criar exercício
+          {{ t('Criar exercício') }}
         </button>
         <button class="nav-button" type="button" data-testid="nav-evaluator-import" @click="showCsvImport">
-          Importar questões
+          {{ t('Importar questões') }}
         </button>
         <button class="nav-button" type="button" data-testid="nav-evaluator-campaigns" @click="showEvaluatorCampaigns">
-          Avaliações
+          {{ t('Avaliações') }}
         </button>
         <button class="nav-button" type="button" data-testid="nav-authoring-studies" @click="showAuthoringStudies">
-          Estudos de autoria
+          {{ t('Estudos de autoria') }}
         </button>
-        <a class="nav-button" :href="EVALUATOR_PUBLIC_HASH">Acessar avaliação</a>
-        <a class="nav-button" :href="AUTHORING_STUDY_PUBLIC_HASH">Participar de estudo</a>
+        <a class="nav-button" :href="EVALUATOR_PUBLIC_HASH">{{ t('Acessar avaliação') }}</a>
+        <a class="nav-button" :href="AUTHORING_STUDY_PUBLIC_HASH">{{ t('Participar de estudo') }}</a>
+        <select class="topnav-select" :value="language" aria-label="Language / Idioma" @change="setLanguage($event.target.value)">
+          <option value="pt">Português</option><option value="en">English</option>
+        </select>
       </nav>
     </header>
     <header v-else class="topbar evaluator-public-topbar">
       <div>
         <p class="eyebrow">Fluxograma Live</p>
-        <h1>{{ isAuthoringStudyPublic ? 'Estudo de autoria visual' : 'Avaliação de fluxogramas' }}</h1>
+        <h1>{{ t(isAuthoringStudyPublic ? 'Estudo de autoria visual' : 'Avaliação de fluxogramas') }}</h1>
       </div>
+      <select class="topnav-select" :value="language" aria-label="Language / Idioma" @change="setLanguage($event.target.value)">
+        <option value="pt">Português</option><option value="en">English</option>
+      </select>
     </header>
 
     <CatalogView

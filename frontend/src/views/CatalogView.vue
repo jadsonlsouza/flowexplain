@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { Eye, Pencil, Trash2 } from 'lucide-vue-next';
+import { locale } from '../lib/locale.js';
+const { t } = locale;
 
 const props = defineProps({
   api: { type: Object, required: true },
@@ -89,7 +91,7 @@ async function deleteSelectedExercises() {
 }
 
 function statusLabel(status) {
-  return status === 'approved' ? 'Aprovada' : 'Rascunho';
+  return t(status === 'approved' ? 'Aprovada' : 'Rascunho');
 }
 
 onMounted(() => {
@@ -101,11 +103,11 @@ onMounted(() => {
   <section class="panel stack">
     <div class="section-heading split-heading">
       <div>
-        <p class="eyebrow">Catálogo</p>
-        <h2>Questões cadastradas</h2>
+        <p class="eyebrow">{{ t('Catálogo') }}</p>
+        <h2>{{ t('Questões cadastradas') }}</h2>
       </div>
       <button class="button secondary" type="button" :disabled="loading" @click="loadExercises(1)">
-        {{ loading ? 'Atualizando...' : 'Atualizar' }}
+        {{ t(loading ? 'Atualizando...' : 'Atualizar') }}
       </button>
     </div>
 
@@ -113,18 +115,18 @@ onMounted(() => {
 
     <div class="catalog-toolbar">
       <label class="catalog-filter-label" for="catalog-subject-filter">
-        Assunto
+        {{ t('Assunto') }}
         <select id="catalog-subject-filter" v-model="selectedSubjectId" data-testid="catalog-subject-filter" :disabled="loading" @change="applySubjectFilter">
-          <option value="">Todos os assuntos</option>
+          <option value="">{{ t('Todos os assuntos') }}</option>
           <option v-for="subject in subjects" :key="subject.id" :value="subject.id">
             {{ subject.name }} ({{ subject.exercise_count || 0 }})
           </option>
         </select>
       </label>
-      <p class="muted">{{ total }} {{ total === 1 ? 'questão' : 'questões' }}</p>
+      <p class="muted">{{ total }} {{ t(total === 1 ? 'questão' : 'questões') }}</p>
       <button class="button danger" type="button" data-testid="delete-selected-exercises" :disabled="!selectedExerciseIds.length || deleting" @click="deleteSelectedExercises">
         <Trash2 :size="17" aria-hidden="true" />
-        {{ deleting ? 'Excluindo...' : `Excluir selecionadas (${selectedExerciseIds.length})` }}
+        {{ deleting ? t('Excluindo...') : (locale.language.value === 'en' ? `Delete selected (${selectedExerciseIds.length})` : `Excluir selecionadas (${selectedExerciseIds.length})`) }}
       </button>
     </div>
 
@@ -135,10 +137,10 @@ onMounted(() => {
             <th class="catalog-selection">
               <input :checked="allCurrentExercisesSelected" type="checkbox" aria-label="Selecionar todas as questões desta página" data-testid="select-all-exercises" :disabled="!exercises.length" @change="toggleAllExercises($event.target.checked)">
             </th>
-            <th>Questão</th>
-            <th>Assunto</th>
+            <th>{{ t('Questão') }}</th>
+            <th>{{ t('Assunto') }}</th>
             <th>Status</th>
-            <th class="catalog-actions-heading">Ações</th>
+            <th class="catalog-actions-heading">{{ t('Ações') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -148,7 +150,7 @@ onMounted(() => {
             </td>
             <td>
               <button class="catalog-title-button" type="button" :data-testid="`open-exercise-${exercise.id}`" @click="emit('open-exercise', exercise.id)">
-                {{ exercise.title || 'Exercício sem título' }}
+                {{ exercise.title || t('Exercício sem título') }}
               </button>
             </td>
             <td>{{ exercise.subjectName }}</td>
@@ -162,16 +164,16 @@ onMounted(() => {
               </button>
             </td>
           </tr>
-          <tr v-if="loading"><td colspan="5" class="catalog-empty">Carregando questões...</td></tr>
-          <tr v-else-if="!exercises.length"><td colspan="5" class="catalog-empty">Nenhuma questão encontrada.</td></tr>
+          <tr v-if="loading"><td colspan="5" class="catalog-empty">{{ t('Carregando questões...') }}</td></tr>
+          <tr v-else-if="!exercises.length"><td colspan="5" class="catalog-empty">{{ t('Nenhuma questão encontrada.') }}</td></tr>
         </tbody>
       </table>
     </div>
 
     <div class="catalog-pagination" aria-label="Paginação do catálogo">
-      <button class="button secondary" type="button" :disabled="loading || page <= 1" @click="loadExercises(page - 1)">Anterior</button>
-      <span>Página {{ page }} de {{ totalPages }}</span>
-      <button class="button secondary" type="button" :disabled="loading || page >= totalPages" @click="loadExercises(page + 1)">Próxima</button>
+      <button class="button secondary" type="button" :disabled="loading || page <= 1" @click="loadExercises(page - 1)">{{ t('Anterior') }}</button>
+      <span>{{ t('Página') }} {{ page }} {{ t('de') }} {{ totalPages }}</span>
+      <button class="button secondary" type="button" :disabled="loading || page >= totalPages" @click="loadExercises(page + 1)">{{ t('Próxima') }}</button>
     </div>
   </section>
 </template>
