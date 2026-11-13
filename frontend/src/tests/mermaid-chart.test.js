@@ -35,6 +35,16 @@ describe('MermaidChart', () => {
     });
   });
 
+  it('configures bounded wrapping for flowchart labels', () => {
+    mount(MermaidChart, { props: { code: 'flowchart TD\nA["A long label"]' } });
+    expect(mermaid.initialize).toHaveBeenCalledWith(expect.objectContaining({
+      htmlLabels: true,
+      securityLevel: 'strict',
+      flowchart: expect.objectContaining({ htmlLabels: true, wrappingWidth: 180 }),
+      themeCSS: expect.stringContaining('overflow-wrap'),
+    }));
+  });
+
   it('marks only intended completed mermaid nodes after rendering', async () => {
     const wrapper = mount(MermaidChart, {
       props: {

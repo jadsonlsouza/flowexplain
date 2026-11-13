@@ -32,8 +32,11 @@ mermaid.initialize({
   startOnLoad: false,
   theme: 'neutral',
   securityLevel: 'strict',
+  htmlLabels: true,
+  themeCSS: '.node foreignObject div { white-space: normal !important; overflow-wrap: anywhere; }',
   flowchart: {
-    htmlLabels: false,
+    htmlLabels: true,
+    wrappingWidth: 180,
     curve: 'basis',
     useMaxWidth: true,
   },
@@ -207,6 +210,12 @@ watch(
   width: 100%;
   max-width: 100%;
   height: auto;
+}
+
+@media (max-width: 600px) {
+  .mermaid-chart-canvas {
+    min-width: 500px;
+  }
 }
 
 .mermaid-chart-canvas :deep(.node) {
