@@ -59,9 +59,10 @@ export class ApiClient {
     return data.exercises || [];
   }
 
-  async listCatalogExercises({ page = 1, perPage = 20, subjectId } = {}) {
+  async listCatalogExercises({ page = 1, perPage = 20, subjectId, language } = {}) {
     const parameters = new URLSearchParams({ page: String(page), perPage: String(perPage) });
     if (subjectId) parameters.set('subjectId', subjectId);
+    if (language) parameters.set('language', language);
     return this.request(`/api/catalog/exercises?${parameters.toString()}`);
   }
 

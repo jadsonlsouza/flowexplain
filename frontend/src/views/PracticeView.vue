@@ -7,6 +7,8 @@ import { extractAstFacts } from '../lib/astFacts.js';
 import { evaluateBlocks, validateReferenceCandidate } from '../lib/liveValidator.js';
 import { hasCompleteStructuralBlocks } from '../lib/structuralMatcher.js';
 import { createWorkerClient } from '../lib/pyodideWorkerClient.js';
+import { locale } from '../lib/locale.js';
+const { t } = locale;
 
 const props = defineProps({
   api: {
@@ -28,10 +30,10 @@ const props = defineProps({
 });
 const emit = defineEmits(['answer-modes', 'update:answer-mode']);
 
-const ANSWER_MODES = [
-  { value: 'code', label: 'Código Python' },
-  { value: 'natural', label: 'Linguagem natural' },
-];
+const answerModes = computed(() => [
+  { value: 'code', label: t('Código Python') },
+  { value: 'natural', label: t('Linguagem natural') },
+]);
 
 const exercise = ref(null);
 const studentCode = ref('');
@@ -76,12 +78,12 @@ const activeAnswerMode = computed(() => (
 const availableAnswerModes = computed(() => {
   const configuredModes = exercise.value?.answerModes;
   if (!Array.isArray(configuredModes)) {
-    return ANSWER_MODES;
+    return answerModes.value;
   }
 
   const configuredValues = new Set(configuredModes);
-  const allowedModes = ANSWER_MODES.filter(({ value }) => configuredValues.has(value));
-  return allowedModes.length ? allowedModes : ANSWER_MODES;
+  const allowedModes = answerModes.value.filter(({ value }) => configuredValues.has(value));
+  return allowedModes.length ? allowedModes : answerModes.value;
 });
 const needsRubricUpgrade = computed(() =>
   !hasCompleteStructuralBlocks(exercise.value?.blocks),
@@ -116,7 +118,7 @@ const canonicalSteps = computed(() => {
     blockSteps.push({
       id: '__terminal__',
       mermaidNodeId: findTerminalNodeId(exercise.value.mermaid),
-      label: 'Fim',
+      label: t('Fim'),
       explanation: {
         ...exercise.value.terminalExplanation,
         pythonSnippet: exercise.value.terminalExplanation.finalAnswer,
@@ -386,11 +388,11 @@ onBeforeUnmount(() => {
     <aside class="flow-column panel">
       <div class="panel-header">
         <div>
-          <p class="eyebrow">Fluxograma vivo</p>
-          <h2>{{ exercise?.title || 'Carregando...' }}</h2>
+          <p class="eyebrow">{{ t('Fluxograma vivo') }}</p>
+          <h2>{{ exercise?.title || t('Carregando...') }}</h2>
         </div>
         <div class="stack">
-          <strong>{{ completedCount }} de {{ totalBlocks }} blocos</strong>
+          <strong>{{ completedCount }} {{ t('de') }} {{ totalBlocks }} {{ t('blocos') }}</strong>
           <button
             v-if="needsRubricUpgrade"
             data-testid="upgrade-rubrics-button"
@@ -399,7 +401,7 @@ onBeforeUnmount(() => {
             :disabled="rubricUpgradeLoading"
             @click="upgradeRubrics"
           >
-            {{ rubricUpgradeLoading ? 'Atualizando...' : 'Atualizar critérios' }}
+            {{ t(rubricUpgradeLoading ? 'Atualizando...' : 'Atualizar critérios') }}
           </button>
         </div>
       </div>
@@ -431,7 +433,7 @@ onBeforeUnmount(() => {
       >
         <div class="block-explanation-panel__header">
           <div>
-            <p v-if="canonicalStep" class="eyebrow">Passo {{ canonicalStepIndex + 1 }} de {{ canonicalSteps.length }}</p>
+            <p v-if="canonicalStep" class="eyebrow">{{ t('Passo') }} {{ canonicalStepIndex + 1 }} {{ t('de') }} {{ canonicalSteps.length }}</p>
             <strong>{{ canonicalStep?.label || selectedBlock?.label }}</strong>
           </div>
           <button
@@ -442,20 +444,20 @@ onBeforeUnmount(() => {
             :disabled="blockExplanationLoading"
             @click="requestBlockExplanation"
           >
-            {{ blockExplanationLoading ? 'Explicando...' : 'Relacionar ao meu código' }}
+            {{ t(blockExplanationLoading ? 'Explicando...' : 'Relacionar ao meu código') }}
           </button>
         </div>
         <div v-if="canonicalStep" class="canonical-guide__content">
           <div>
-            <h3>O que este passo resolve</h3>
+            <h3>{{ t('O que este passo resolve') }}</h3>
             <p>{{ canonicalStep.explanation.summary }}</p>
           </div>
           <div v-if="canonicalStep.explanation.pythonSnippet">
-            <h3>Trecho do gabarito</h3>
+            <h3>{{ t('Trecho do gabarito') }}</h3>
             <pre data-testid="canonical-python-snippet" class="reference-code">{{ canonicalStep.explanation.pythonSnippet }}</pre>
           </div>
           <div>
-            <h3>Passo a passo</h3>
+            <h3>{{ t('Passo a passo') }}</h3>
             <ol class="explanation-steps">
               <li v-for="step in canonicalStep.explanation.steps || []" :key="step">{{ step }}</li>
             </ol>
@@ -483,7 +485,7 @@ onBeforeUnmount(() => {
             :disabled="canonicalStepIndex === 0"
             @click="showCanonicalStep(canonicalStepIndex - 1)"
           >
-            Anterior
+            {{ t('Anterior') }}
           </button>
           <button
             data-testid="canonical-next"
@@ -492,7 +494,7 @@ onBeforeUnmount(() => {
             :disabled="canonicalStepIndex === canonicalSteps.length - 1"
             @click="showCanonicalStep(canonicalStepIndex + 1)"
           >
-            Próximo
+            {{ t('Próximo') }}
           </button>
         </div>
       </section>
@@ -501,7 +503,7 @@ onBeforeUnmount(() => {
 
     <section class="work-column panel stack">
       <article v-if="exercise" class="prompt-box">
-        <h3>Enunciado</h3>
+        <h3>{{ t('Enunciado') }}</h3>
         <p>{{ exercise.prompt }}</p>
       </article>
 
@@ -517,16 +519,16 @@ onBeforeUnmount(() => {
 
       <div class="execution-grid">
         <label class="field">
-          <span>Entrada de teste</span>
+          <span>{{ t('Entrada de teste') }}</span>
           <textarea v-model="stdin" rows="5" class="code-font" />
         </label>
         <div class="stack">
           <div class="button-row">
             <button class="button secondary" type="button" :disabled="!exercise" @click="loadFirstExample">
-              Carregar exemplo
+              {{ t('Carregar exemplo') }}
             </button>
             <button class="button primary" type="button" :disabled="running || !exercise" @click="runCode">
-              {{ running ? 'Rodando...' : 'Rodar' }}
+              {{ t(running ? 'Rodando...' : 'Rodar') }}
             </button>
           </div>
           <pre class="output-box">{{ outputText }}</pre>
@@ -541,7 +543,7 @@ onBeforeUnmount(() => {
           :disabled="hintLoading || !exercise"
           @click="requestHint"
         >
-          {{ hintLoading ? 'Pedindo...' : 'Pedir ajuda' }}
+          {{ t(hintLoading ? 'Pedindo...' : 'Pedir ajuda') }}
         </button>
         <button
           class="button primary"
@@ -549,7 +551,7 @@ onBeforeUnmount(() => {
           :disabled="reviewLoading || !exercise"
           @click="requestFinalReview"
         >
-          {{ reviewLoading ? 'Verificando...' : 'Verificar solução' }}
+          {{ t(reviewLoading ? 'Verificando...' : 'Verificar solução') }}
         </button>
       </div>
       <p v-if="hint" class="feedback-box">{{ hint }}</p>
@@ -559,18 +561,18 @@ onBeforeUnmount(() => {
 
   <section v-else class="practice-natural-layout">
     <article v-if="exercise" class="prompt-box">
-      <h3>Enunciado</h3>
+      <h3>{{ t('Enunciado') }}</h3>
       <p>{{ exercise.prompt }}</p>
     </article>
 
     <section class="practice-natural-response panel">
       <label class="field">
-        <span>Explique sua lógica</span>
+        <span>{{ t('Explique sua lógica') }}</span>
         <textarea
           v-model="naturalLanguageAnswer"
           data-testid="natural-language-answer"
           rows="10"
-          placeholder="Descreva os passos, decisões e repetições..."
+          :placeholder="t('Descreva os passos, decisões e repetições...')"
         />
       </label>
       <div class="button-row">
@@ -581,23 +583,23 @@ onBeforeUnmount(() => {
           :disabled="naturalLanguageLoading || !naturalLanguageAnswer.trim()"
           @click="evaluateNaturalLanguage"
         >
-          {{ naturalLanguageLoading ? 'Avaliando...' : 'Avaliar lógica' }}
+          {{ t(naturalLanguageLoading ? 'Avaliando...' : 'Avaliar lógica') }}
         </button>
       </div>
       <p v-if="naturalLanguageError" class="status status-error">{{ naturalLanguageError }}</p>
       <section v-if="naturalLanguageEvaluation" data-testid="natural-language-result" class="natural-language-result">
         <section data-testid="natural-language-feedback" class="natural-language-section feedback-box">
-          <h3>Feedback da avaliação</h3>
-          <strong>{{ naturalLanguageEvaluation.score }}% {{ naturalLanguageEvaluation.isCorrect ? 'Correta' : '' }}</strong>
+          <h3>{{ t('Feedback da avaliação') }}</h3>
+          <strong>{{ naturalLanguageEvaluation.score }}% {{ naturalLanguageEvaluation.isCorrect ? t('Correta') : '' }}</strong>
           <p>{{ naturalLanguageEvaluation.feedback }}</p>
         </section>
         <section data-testid="natural-language-flow" class="natural-language-section">
-          <h3>Seu fluxograma</h3>
+          <h3>{{ t('Seu fluxograma') }}</h3>
           <MermaidChart :code="naturalLanguageEvaluation.studentMermaid" />
         </section>
       </section>
       <section v-if="naturalLanguageEvaluation?.isCorrect && exercise" data-testid="reference-flow" class="feedback-box">
-        <strong>Fluxograma do gabarito</strong>
+        <strong>{{ t('Fluxograma do gabarito') }}</strong>
         <MermaidChart :code="exercise.mermaid" />
       </section>
     </section>

@@ -83,6 +83,20 @@ def test_create_get_approve_and_list_exercise(tmp_path):
     assert listed[0]["title"] == "Somar pares"
 
 
+def test_catalog_filters_questions_by_language_without_changing_existing_data(tmp_path):
+    store = ExerciseStore(tmp_path / "db.sqlite")
+    old_id = store.create_draft(sample_payload())
+    english = {**sample_payload(), "title": "Sum numbers", "subject": "Loops", "language": "en"}
+    english_id = store.create_draft(english)
+    portuguese = store.list_catalog_exercises(1, 20, language="pt")
+    english_catalog = store.list_catalog_exercises(1, 20, language="en")
+    assert [row["id"] for row in portuguese["exercises"]] == [old_id]
+    assert [row["id"] for row in english_catalog["exercises"]] == [english_id]
+    assert [row["name"] for row in english_catalog["subjects"]] == ["Loops"]
+    assert store.get_exercise(old_id)["language"] == "pt"
+    assert store.get_exercise(english_id)["language"] == "en"
+
+
 def test_update_draft_replaces_blocks_and_examples(tmp_path):
     store = ExerciseStore(tmp_path / "db.sqlite")
     exercise_id = store.create_draft(sample_payload())

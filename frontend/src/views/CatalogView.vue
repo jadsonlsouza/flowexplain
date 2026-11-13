@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { Eye, Pencil, Trash2 } from 'lucide-vue-next';
 import { locale } from '../lib/locale.js';
 const { t } = locale;
@@ -48,6 +48,7 @@ async function loadExercises(nextPage = page.value) {
       page: nextPage,
       perPage: 20,
       subjectId: selectedSubjectId.value || undefined,
+      language: locale.language.value,
     });
     if (requestToken !== catalogRequestToken) return;
     exercises.value = result.exercises || [];
@@ -96,6 +97,14 @@ function statusLabel(status) {
 
 onMounted(() => {
   loadExercises();
+});
+watch(locale.language, () => {
+  selectedSubjectId.value = '';
+  exercises.value = [];
+  subjects.value = [];
+  selectedExerciseIds.value = [];
+  total.value = 0;
+  loadExercises(1);
 });
 </script>
 

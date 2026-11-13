@@ -52,7 +52,8 @@ def test_postgres_schema_initialization_enables_rls_and_revokes_data_api_roles()
     store.init_db()
 
     assert connection.statements[0] == "select pg_advisory_xact_lock(73194721)"
-    assert len(connection.statements) == 3
+    assert len(connection.statements) == 4
+    assert "add column if not exists language" in connection.statements[2]
     executed_sql = "\n".join(connection.statements)
     for table in ("subjects", "exercises", "flow_blocks", "evaluator_block_reviews", "authoring_study_reviews"):
         assert f"alter table {table} enable row level security" in executed_sql
@@ -126,6 +127,18 @@ def store():
     with instance.connect() as connection:
         connection.execute(f"truncate {tables}")
         connection.commit()
+
+
+@requires_postgres
+def test_postgres_catalog_filters_by_language(store):
+    portuguese_id = store.create_draft(canonical_payload())
+    english = {**canonical_payload(), 'title': 'English question', 'language': 'en'}
+    english_id = store.create_draft(english)
+    portuguese = store.list_catalog_exercises(1, 20, language='pt')
+    english_catalog = store.list_catalog_exercises(1, 20, language='en')
+    assert [item['id'] for item in portuguese['exercises']] == [portuguese_id]
+    assert [item['id'] for item in english_catalog['exercises']] == [english_id]
+    assert store.get_exercise(portuguese_id)['language'] == 'pt'
 
 
 @requires_postgres

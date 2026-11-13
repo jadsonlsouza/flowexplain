@@ -1,5 +1,7 @@
 <script setup>
 import { nextTick } from 'vue';
+import { locale } from '../lib/locale.js';
+const { t } = locale;
 
 defineProps({
   modelValue: {
@@ -34,12 +36,12 @@ function handleKeydown(event) {
 
 <template>
   <label class="editor-wrap">
-    <span>Código Python</span>
+    <span>{{ t('Código Python') }}</span>
     <textarea
       class="python-editor code-font"
       :value="modelValue"
       spellcheck="false"
-      aria-label="Código Python do aluno"
+      :aria-label="t('Código Python do aluno')"
       @input="$emit('update:modelValue', $event.target.value)"
       @keydown="handleKeydown"
     />

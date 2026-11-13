@@ -719,6 +719,9 @@ def create_app(test_config=None):
 
     @app.get("/api/catalog/exercises")
     def list_catalog_exercises():
+        language = clean(request.args.get("language")) or None
+        if language not in (None, "pt", "en"):
+            return jsonify({"error": "Unsupported language."}), 400
         try:
             page = positive_query_parameter(request.args.get("page"), "page", default=1)
             per_page = positive_query_parameter(
@@ -731,6 +734,7 @@ def create_app(test_config=None):
                 page,
                 per_page,
                 clean(request.args.get("subjectId")) or None,
+                language,
             )
         )
 

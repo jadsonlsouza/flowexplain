@@ -232,6 +232,7 @@ class ExerciseStore:
         with self.connect() as conn:
             conn.executescript(SCHEMA)
             ensure_column(conn, "exercises", "terminal_explanation_json", "text")
+            ensure_column(conn, "exercises", "language", "text not null default 'pt'")
             ensure_column(conn, "flow_blocks", "explanation_json", "text")
             ensure_column(conn, "evaluator_block_reviews", "decision", "text")
             conn.execute(
@@ -475,12 +476,16 @@ class ExerciseStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def list_catalog_exercises(self, page, per_page, subject_id=None):
-        filters = ""
+    def list_catalog_exercises(self, page, per_page, subject_id=None, language=None):
+        conditions = []
         parameters = []
         if subject_id:
-            filters = "where e.subject_id = ?"
+            conditions.append("e.subject_id = ?")
             parameters.append(subject_id)
+        if language:
+            conditions.append("e.language = ?")
+            parameters.append(language)
+        filters = "where " + " and ".join(conditions) if conditions else ""
 
         with self.connect() as conn:
             total = conn.execute(
@@ -498,13 +503,14 @@ class ExerciseStore:
                 [*parameters, per_page, (page - 1) * per_page],
             ).fetchall()
             subject_rows = conn.execute(
-                """
+                f"""
                 select s.id, s.name, count(e.id) as exercise_count
                   from subjects s
                   join exercises e on e.subject_id = s.id
+                 {"where e.language = ?" if language else ""}
                  group by s.id, s.name
                  order by lower(s.name)
-                """
+                """, [language] if language else []
             ).fetchall()
 
         total_pages = max(1, (total + per_page - 1) // per_page)
@@ -1578,9 +1584,9 @@ class ExerciseStore:
             """
             insert into exercises (
                 id, subject_id, status, title, prompt, reference_code, mermaid,
-                generation_payload_json, terminal_explanation_json, created_at, updated_at, approved_at
+                generation_payload_json, terminal_explanation_json, created_at, updated_at, approved_at, language
             )
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 exercise_id,
@@ -1597,6 +1603,7 @@ class ExerciseStore:
                 now,
                 now,
                 approved_at,
+                payload.get("language", "pt"),
             ),
         )
 
@@ -1668,6 +1675,7 @@ def serialize_exercise(row, blocks, examples):
     exercise = {
         "id": row["id"],
         "status": row["status"],
+        "language": row["language"],
         "title": row["title"],
         "prompt": row["prompt"],
         "referenceCode": row["reference_code"],

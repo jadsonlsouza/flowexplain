@@ -284,6 +284,7 @@ class PostgresExerciseStore(ExerciseStore):
                 # Cloud Run instances can initialize together; serialize their DDL transaction.
                 connection.execute("select pg_advisory_xact_lock(73194721)")
                 connection.execute(POSTGRES_SCHEMA)
+                connection.execute("alter table exercises add column if not exists language text not null default 'pt'")
                 connection.execute(
                     "\n".join(
                         f"alter table {table} enable row level security;"
@@ -484,8 +485,8 @@ class PostgresExerciseStore(ExerciseStore):
             """
             insert into exercises (
                 id, subject_id, status, title, prompt, reference_code, mermaid,
-                generation_payload_json, terminal_explanation_json, created_at, updated_at, approved_at
-            ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                generation_payload_json, terminal_explanation_json, created_at, updated_at, approved_at, language
+            ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 exercise_id,
@@ -500,6 +501,7 @@ class PostgresExerciseStore(ExerciseStore):
                 now,
                 now,
                 approved_at,
+                payload.get("language", "pt"),
             ),
         )
 

@@ -774,6 +774,16 @@ def test_catalog_lists_all_exercises_in_pages_and_filters_by_subject(client):
     assert [item["id"] for item in filtered.get_json()["exercises"]] == [entry["id"]]
 
 
+def test_catalog_language_filter_keeps_legacy_questions_in_portuguese(client):
+    entry = create_catalog_exercise(client, "Leitura", "Entrada")
+    pt = client.get('/api/catalog/exercises?language=pt')
+    en = client.get('/api/catalog/exercises?language=en')
+    assert [item['id'] for item in pt.get_json()['exercises']] == [entry['id']]
+    assert en.get_json()['exercises'] == []
+    assert en.get_json()['subjects'] == []
+    assert client.get('/api/catalog/exercises?language=fr').status_code == 400
+
+
 @pytest.mark.parametrize(
     "query",
     ["page=0", "page=abc", "perPage=0", "perPage=101", "perPage=abc"],

@@ -1,4 +1,6 @@
 <script setup>
+import { locale } from '../lib/locale.js';
+const { t } = locale;
 import { computed, ref, useId } from 'vue';
 import { ChevronDown, ChevronUp } from 'lucide-vue-next';
 import MermaidChart from './MermaidChart.vue';
@@ -194,7 +196,7 @@ async function generateAbstract() {
 <template>
   <section class="student-flow-panel">
     <header class="student-flow-panel__header">
-      <h3>Análise do código</h3>
+      <h3>{{ t('Análise do código') }}</h3>
       <div class="student-flow-panel__header-controls">
         <div class="student-flow-panel__actions">
           <button
@@ -204,7 +206,7 @@ async function generateAbstract() {
             :aria-busy="astLoading"
             @click="generateAst"
           >
-            {{ astLoading ? 'Gerando fluxo AST...' : (astResult ? 'Gerar novamente' : 'Gerar fluxo AST') }}
+            {{ t(astLoading ? 'Gerando fluxo AST...' : (astResult ? 'Gerar novamente' : 'Gerar fluxo AST')) }}
           </button>
           <button
             data-testid="generate-abstract"
@@ -213,15 +215,15 @@ async function generateAbstract() {
             :aria-busy="abstractLoading"
             @click="generateAbstract"
           >
-            {{ abstractLoading ? 'Gerando fluxo abstrato...' : (abstractResult ? 'Gerar novamente' : 'Gerar fluxo abstrato') }}
+            {{ t(abstractLoading ? 'Gerando fluxo abstrato...' : (abstractResult ? 'Gerar novamente' : 'Gerar fluxo abstrato')) }}
           </button>
         </div>
         <button
           data-testid="collapse-flow-panel"
           class="student-flow-panel__toggle"
           type="button"
-          :aria-label="isOpen ? 'Recolher análise do código' : 'Expandir análise do código'"
-          :title="isOpen ? 'Recolher análise do código' : 'Expandir análise do código'"
+          :aria-label="t(isOpen ? 'Recolher análise do código' : 'Expandir análise do código')"
+          :title="t(isOpen ? 'Recolher análise do código' : 'Expandir análise do código')"
           :aria-expanded="isOpen"
           :aria-controls="bodyId"
           @click="isOpen = !isOpen"
@@ -233,7 +235,7 @@ async function generateAbstract() {
     </header>
 
     <div v-if="isOpen" :id="bodyId" class="student-flow-panel__body">
-      <div ref="tabList" class="student-flow-panel__tabs" role="tablist" aria-label="Tipos de análise">
+      <div ref="tabList" class="student-flow-panel__tabs" role="tablist" :aria-label="t('Tipos de análise')">
         <button
           :id="tabIds.ast"
           data-testid="tab-ast"
@@ -246,7 +248,7 @@ async function generateAbstract() {
           @click="activeTab = 'ast'"
           @keydown="handleTabKeydown($event, 'ast')"
         >
-          Meu AST
+          {{ t('Meu AST') }}
         </button>
         <button
           :id="tabIds.abstract"
@@ -260,7 +262,7 @@ async function generateAbstract() {
           @click="activeTab = 'abstract'"
           @keydown="handleTabKeydown($event, 'abstract')"
         >
-          Abstrato
+          {{ t('Abstrato') }}
         </button>
         <button
           :id="tabIds.comparison"
@@ -274,7 +276,7 @@ async function generateAbstract() {
           @click="activeTab = 'comparison'"
           @keydown="handleTabKeydown($event, 'comparison')"
         >
-          Comparação
+          {{ t('Comparação') }}
         </button>
       </div>
 
@@ -285,11 +287,11 @@ async function generateAbstract() {
         :aria-labelledby="tabIds.ast"
       >
         <div v-if="astResult" class="student-flow-panel__result-heading">
-          <span v-if="astResult.sourceCode !== studentCode" data-testid="stale-result">Desatualizado</span>
+          <span v-if="astResult.sourceCode !== studentCode" data-testid="stale-result">{{ t('Desatualizado') }}</span>
         </div>
         <p v-if="astError" data-testid="ast-error" class="status status-error" role="alert">{{ astError }}</p>
         <MermaidChart v-if="astResult" :code="astResult.flow.mermaid" />
-        <p v-else>{{ astLoading ? 'Gerando fluxo AST...' : 'Gere o fluxo AST para visualizar a análise.' }}</p>
+        <p v-else>{{ t(astLoading ? 'Gerando fluxo AST...' : 'Gere o fluxo AST para visualizar a análise.') }}</p>
       </div>
       <div
         v-else-if="activeTab === 'abstract'"
@@ -298,11 +300,11 @@ async function generateAbstract() {
         :aria-labelledby="tabIds.abstract"
       >
         <div v-if="abstractResult" class="student-flow-panel__result-heading">
-          <span v-if="abstractResult.sourceCode !== studentCode" data-testid="stale-result">Desatualizado</span>
+          <span v-if="abstractResult.sourceCode !== studentCode" data-testid="stale-result">{{ t('Desatualizado') }}</span>
         </div>
         <p v-if="abstractError" data-testid="abstract-error" class="status status-error" role="alert">{{ abstractError }}</p>
         <MermaidChart v-if="abstractResult" :code="abstractResult.flow.mermaid" />
-        <p v-else>{{ abstractLoading ? 'Gerando fluxo abstrato...' : 'Gere o fluxo abstrato para visualizar a análise.' }}</p>
+        <p v-else>{{ t(abstractLoading ? 'Gerando fluxo abstrato...' : 'Gere o fluxo abstrato para visualizar a análise.') }}</p>
       </div>
       <div
         v-else
@@ -311,7 +313,7 @@ async function generateAbstract() {
         role="tabpanel"
         :aria-labelledby="tabIds.comparison"
       >
-        <div class="student-flow-panel__segment" aria-label="Origem da comparação">
+        <div class="student-flow-panel__segment" :aria-label="t('Origem da comparação')">
           <button
             data-testid="comparison-mode-ast"
             type="button"
@@ -326,7 +328,7 @@ async function generateAbstract() {
             :aria-pressed="comparisonMode === 'abstract'"
             @click="comparisonMode = 'abstract'"
           >
-            Abstrato
+            {{ t('Abstrato') }}
           </button>
         </div>
 
@@ -335,67 +337,67 @@ async function generateAbstract() {
           data-testid="stale-result"
           class="student-flow-panel__stale"
         >
-          Desatualizado
+          {{ t('Desatualizado') }}
         </p>
 
         <template v-if="comparisonResult">
           <p v-if="comparisonResult.summary" class="student-flow-comparison__summary">
             {{ comparisonResult.summary }}
           </p>
-          <ul class="student-flow-comparison__legend" aria-label="Legenda da comparação">
-            <li class="is-match">Correspondente</li>
-            <li class="is-path">Diferença de caminho</li>
-            <li class="is-missing">Ausente</li>
-            <li class="is-extra">Extra informativo</li>
+          <ul class="student-flow-comparison__legend" :aria-label="t('Legenda da comparação')">
+            <li class="is-match">{{ t('Correspondente') }}</li>
+            <li class="is-path">{{ t('Diferença de caminho') }}</li>
+            <li class="is-missing">{{ t('Ausente') }}</li>
+            <li class="is-extra">{{ t('Extra informativo') }}</li>
           </ul>
 
           <div class="student-flow-comparison__sections">
             <section data-testid="comparison-matches" class="student-flow-comparison__section is-match">
-              <h4>Correspondentes</h4>
+              <h4>{{ t('Correspondentes') }}</h4>
               <ul v-if="comparisonResult.matches.length">
                 <li v-for="match in comparisonResult.matches" :key="`${match.studentNodeId}-${match.referenceNodeId}`">
                   <strong>{{ studentLabel(match.studentNodeId) }}</strong>
-                  <span>Corresponde a {{ referenceLabel(match.referenceNodeId) }}.</span>
+                  <span>{{ t('Corresponde a') }} {{ referenceLabel(match.referenceNodeId) }}.</span>
                   <small>{{ match.reason }}</small>
                 </li>
               </ul>
-              <p v-else>Nenhuma correspondência.</p>
+              <p v-else>{{ t('Nenhuma correspondência.') }}</p>
             </section>
 
             <section data-testid="comparison-missing" class="student-flow-comparison__section is-missing">
-              <h4>Ausentes</h4>
+              <h4>{{ t('Ausentes') }}</h4>
               <ul v-if="comparisonResult.missingReferenceNodeIds.length">
                 <li v-for="nodeId in comparisonResult.missingReferenceNodeIds" :key="nodeId">
                   {{ referenceLabel(nodeId) }}
                 </li>
               </ul>
-              <p v-else>Nenhuma etapa ausente.</p>
+              <p v-else>{{ t('Nenhuma etapa ausente.') }}</p>
             </section>
 
             <section data-testid="comparison-extras" class="student-flow-comparison__section is-extra">
-              <h4>Extras</h4>
+              <h4>{{ t('Extras') }}</h4>
               <ul v-if="comparisonResult.extraStudentNodeIds.length">
                 <li v-for="nodeId in comparisonResult.extraStudentNodeIds" :key="nodeId">
                   <span>{{ studentLabel(nodeId) }}</span>
-                  <small>Informativo</small>
+                  <small>{{ t('Informativo') }}</small>
                 </li>
               </ul>
-              <p v-else>Nenhuma etapa extra.</p>
+              <p v-else>{{ t('Nenhuma etapa extra.') }}</p>
             </section>
 
             <section data-testid="comparison-paths" class="student-flow-comparison__section is-path">
-              <h4>Diferenças de caminho</h4>
+              <h4>{{ t('Diferenças de caminho') }}</h4>
               <ul v-if="comparisonResult.pathDifferences.length">
                 <li v-for="(difference, index) in comparisonResult.pathDifferences" :key="`${difference.type}-${index}`">
                   {{ pathDifferenceLabel(difference) }}
                 </li>
               </ul>
-              <p v-else>Nenhuma diferença de caminho.</p>
+              <p v-else>{{ t('Nenhuma diferença de caminho.') }}</p>
             </section>
           </div>
         </template>
         <p v-else>
-          Gere o fluxo {{ comparisonMode === 'ast' ? 'AST' : 'abstrato' }} para comparar com o exercício.
+          {{ t(comparisonMode === 'ast' ? 'Gere o fluxo AST para comparar com o exercício.' : 'Gere o fluxo abstrato para comparar com o exercício.') }}
         </p>
       </div>
     </div>

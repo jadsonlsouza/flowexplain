@@ -18,4 +18,13 @@ describe('interface language', () => {
     expect(locale.t('Catálogo')).toBe('Catalog');
     expect(locale.t('Enunciado cadastrado pelo professor')).toBe('Enunciado cadastrado pelo professor');
   });
+
+  it('translates the exercise controls without translating question text', () => {
+    const locale = createLocale(localStorage);
+    locale.setLanguage('en');
+    expect(locale.t('Enunciado')).toBe('Problem statement');
+    expect(locale.t('Código Python')).toBe('Python code');
+    expect(locale.t('Verificar solução')).toBe('Check solution');
+    expect(locale.t('Leia números e some os pares.')).toBe('Leia números e some os pares.');
+  });
 });
